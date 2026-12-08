@@ -120,6 +120,11 @@ These are architectural requirements. Implement error infrastructure only when r
   - changes avoid unnecessary complexity and architectural violations.
 - Run relevant tests and checks when authorized. Do not run commands that modify files unless the task authorizes those changes.
 
+## Continuous integration
+
+- Keep the backend GitHub Actions CI workflow aligned with the backend lockfile, runtime pin, and required quality checks. CI must use `npm ci`, run without production credentials or live services, and fail on lint, formatting, test, dependency-integrity, or high/critical audit failures.
+- CI validates changes; it does not deploy them. Review workflow results before merging. Repository owners must configure branch protection and required status checks after the workflow has completed successfully at least once.
+
 ## Git and file changes
 
 - Preserve existing Git history and remote configuration.

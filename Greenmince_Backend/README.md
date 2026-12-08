@@ -73,6 +73,14 @@ npm run lint
 npm run format:check
 ```
 
+## GitHub Actions CI
+
+The `Backend CI` workflow runs on every branch push, on pull requests targeting `main`, and when manually started with `workflow_dispatch` from the repository's Actions tab. A push to this feature branch triggers CI for that commit and updates its open pull request. Manual dispatch becomes available after the workflow exists on the default branch. CI uses Node.js from the root `.nvmrc`, installs the backend lockfile with `npm ci`, and runs `npm ls --depth=0`, ESLint, Prettier check, the Vitest coverage suite, and `npm audit --audit-level=high`.
+
+The audit step prints available findings and fails the job for high or critical vulnerabilities; lower severity findings are visible but do not fail this policy. CI uploads the backend coverage directory as a seven-day artifact when reports are available, including if a later step fails. To investigate a failure, open the pull request's **Checks** section or the repository's **Actions** tab, select the `Backend CI` run, and expand the failed step's logs. Reviewers should use CI results alongside code review; CI does not replace human review and does not deploy or change production systems.
+
+After the first successful workflow run, repository owners should configure branch protection for `main` and make `Backend Quality Checks` a required status check. Branch protection has not been enabled by this change.
+
 In restricted Codex sandboxes where Vitest's fork pool fails with `spawn EPERM`, run:
 
 ```powershell
