@@ -1,0 +1,70 @@
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
+import { validateEnvironment } from './config/env.js';
+import { isDatabaseConnected } from './config/database.js';
+import { createLogger } from './config/logger.js';
+import { createApiRateLimiter } from './middleware/apiRateLimiter.js';
+import { createCorsMiddleware } from './middleware/cors.js';
+import { errorHandler } from './middleware/errorHandler.js';
+import { createHttpLogger } from './middleware/httpLogger.js';
+import { notFound } from './middleware/notFound.js';
+import { requestId } from './middleware/requestId.js';
+import { AppError } from './utils/AppError.js';
+import { sendSuccess } from './utils/successResponse.js';
+
+const defaultConfiguration = validateEnvironment({});
+
+export function createApp({
+  configuration = defaultConfiguration,
+  databaseConnected = isDatabaseConnected,
+  shuttingDown = () => false,
+  startupReady = () => true,
+  logger,
+  httpLogger,
+  apiRateLimiter,
+} = {}) {
+  const app = express();
+  const appLogger =
+    logger ??
+    createLogger({
+      level: configuration.LOG_LEVEL,
+      enabled: process.env.NODE_ENV !== 'test' && configuration.NODE_ENV !== 'test',
+    });
+  const requestLogger = httpLogger ?? createHttpLogger(appLogger);
+  const limiter = apiRateLimiter ?? createApiRateLimiter(configuration);
+
+  app.disable('x-powered-by');
+  app.use(requestId);
+  app.use(requestLogger);
+  app.use(helmet());
+  app.use(createCorsMiddleware(configuration));
+
+  app.get('/api/v1/health', (request, response) => {
+    response.status(200).json({
+      status: 'ok',
+      service: 'greenmince-backend',
+    });
+  });
+
+  app.get('/api/v1/ready', (request, response, next) => {
+    if (!startupReady() || shuttingDown() || !databaseConnected()) {
+      next(new AppError('Service unavailable', 503, 'SERVICE_NOT_READY'));
+      return;
+    }
+
+    sendSuccess(response, {
+      message: 'Service ready',
+      data: { status: 'ready' },
+    });
+  });
+
+  app.use('/api/v1', limiter);
+
+  app.use(express.json({ limit: '100kb' }));
+  app.use(cookieParser());
+  app.use(notFound);
+  app.use(errorHandler);
+
+  return app;
+}
