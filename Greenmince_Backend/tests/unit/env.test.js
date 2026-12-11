@@ -15,6 +15,8 @@ const defaults = {
   RATE_LIMIT_WINDOW_MS: 900000,
   RATE_LIMIT_MAX_REQUESTS: 300,
   SHUTDOWN_TIMEOUT_MS: 10000,
+  AUTH_ENABLED: false,
+  auth: { enabled: false },
 };
 
 const invalidCorsOrigins = ['*', 'null', 'ftp://shop.example.com', 'https://shop.example.com/path'];
@@ -138,6 +140,16 @@ describe('validateEnvironment', () => {
 
     expect(config).toMatchObject({ ...defaults, NODE_ENV: 'test' });
     expect(config).not.toHaveProperty('OTHER_SETTING');
+  });
+
+  it('does not expose authentication secrets and fails closed when authentication is enabled', () => {
+    const secret = Buffer.alloc(32, 1).toString('base64url');
+    expect(() => validateEnvironment({ AUTH_ENABLED: 'true', AUTH_JWT_SECRET: secret })).toThrow(
+      expect.objectContaining({ invalidVariables: expect.arrayContaining(['AUTH_JWT_KEY_ID']) }),
+    );
+    expect(
+      validateEnvironment({ AUTH_ENABLED: 'false', AUTH_JWT_SECRET: secret }),
+    ).not.toHaveProperty('AUTH_JWT_SECRET');
   });
 
   it('loads a supplied environment without changing process.env', () => {

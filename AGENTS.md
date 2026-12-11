@@ -1,162 +1,59 @@
 # Greenmince Development Guidelines
 
-## Project overview and scope
+## Project scope and stack
 
-Greenmince is a local fresh-food ordering and delivery platform. The planned applications are a backend, a Customer frontend, and an Admin frontend. Backend development is the current scope. Do not implement future phases or frontend work unless explicitly requested.
+Greenmince is a fresh-food ordering and delivery platform. The backend is the current scope; do not implement future customer or admin frontend work unless requested. Use Node.js 22, JavaScript ES modules, Express 5, MongoDB/Mongoose, Zod, Vitest, Supertest, ESLint and Prettier. Do not introduce TypeScript or change the stack without approval. Reuse the centralized shared models folder; keep JavaScript source under `Greenmince_Backend/src`.
 
-## Technology standards
+## Architecture and organization
 
-- The backend uses Node.js, Express.js, MongoDB with Mongoose, and JavaScript ES modules.
-- Use Zod for request and environment validation.
-- Use Vitest and Supertest for automated tests.
-- Use ESLint and Prettier for code quality.
-- Do not introduce TypeScript or replace the established technology stack without explicit approval.
+Use a modular monolith with layer-based folders and feature subfolders. Routes are canonical under `src/routes/`; Zod request schemas are canonical under `src/validations/`. Keep authentication-only files under the corresponding `auth/` subfolder:
 
-## Architecture and module organization
+```
+src/routes/auth/                 src/controllers/auth/
+src/modules/auth/                src/validations/auth/
+src/models/auth/                 src/middleware/auth/
+src/services/auth/               src/utils/auth/
+src/config/auth/                 src/constants/auth/
+scripts/auth/
+tests/unit/auth/                 tests/integration/auth/
+tests/security/auth/             tests/concurrency/auth/
+tests/fixtures/auth/
+```
 
-Use a modular monolith organized by business feature. Add only files needed for requested behavior; do not create empty files or unnecessary abstraction layers.
+For other features, apply the same layer-first convention (for example, `routes/orders/`, `controllers/orders/`, `modules/orders/`, `validations/orders/`). Do not create empty folders/files. Signup, login, OTP, Google authentication and recovery request schemas belong only in `src/validations/auth/`, never in controllers or business modules. Shared infrastructure stays in existing shared locations. `User.js` and `AuditLog.js` may remain shared root models because orders, addresses, payments, reporting and multiple features can reference users and audit records; authentication-specific supporting models may live in `src/models/auth/`. Do not move existing files without an approved task.
 
-Business modules may contain `module.routes.js`, `module.validation.js`, `module.controller.js`, `module.service.js`, and, when justified, `module.repository.js`.
+Layer responsibilities: routes compose middleware; validations parse strict untrusted input; controllers translate HTTP requests and responses; modules/services implement business workflows and rules; repositories are justified only for complex data access; models define constraints/indexes; middleware handles reusable HTTP/security boundaries; services adapt external systems; utils are focused helpers; config validates infrastructure settings; constants name stable values; scripts are operational tasks; workers handle deferred work. Keep controllers lightweight and propagate failures to centralized handling.
 
-Preserve the existing centralized models folder. Keep shared middleware in `src/middleware`, external service adapters and shared integrations in `src/services`, reusable focused helpers in `src/utils`, configuration in `src/config`, and background workers in `src/workers`.
+Prefer cohesive feature files over one file per function or endpoint. For authentication, group related routes, controller operations, middleware, business operations, email transport and request schemas into focused files under their respective `auth/` layer folders. Consolidate closely related schemas when practical. Reuse existing models and utilities; add a separate module only when it has a clear responsibility. Do not create placeholder files, one-controller-per-endpoint layouts, unnecessary wrappers/classes, or broad refactors.
 
-Use architectural patterns to solve actual needs, not for theoretical completeness:
+Use patterns only where useful: controller/service separation, shared middleware, factories for controlled construction, adapters for providers, strategies only for genuinely interchangeable behavior, dependency injection where it improves tests/coupling, events/workers for deferred work, transactions for critical multi-document writes, explicit order/payment state transitions, and idempotency for retries. Avoid premature abstractions and file fragmentation.
 
-- **Modular monolith and feature modules:** keep related business behavior together while retaining clear module boundaries.
-- **Controller-Service separation:** controllers orchestrate HTTP input/output; services implement business rules and application workflows.
-- **Repository pattern:** add repositories only when database access is complex enough to justify a separate abstraction.
-- **Middleware pattern:** use shared middleware for cross-cutting HTTP concerns.
-- **Factory pattern:** use factories for Express application construction and objects that need controlled configuration or dependencies.
-- **Adapter pattern:** isolate third-party service APIs behind adapters.
-- **Strategy pattern:** use when business behavior is genuinely interchangeable at runtime or by configuration.
-- **Dependency injection:** use where it improves testability or reduces coupling; avoid passing dependencies through layers without a clear benefit.
-- **Event-driven processing:** use events and background jobs where decoupled notifications or deferred work are appropriate.
-- **State transitions:** define and enforce explicit valid transitions for orders and payments.
-- **Transactions:** use database transactions for critical operations spanning multiple documents when atomicity is required.
-- **Idempotency:** protect checkout, payment operations, webhooks, and retryable jobs against duplicate processing.
+## Engineering standards
 
-Do not duplicate business logic. Version HTTP APIs under `/api/v1`. Store monetary values as integer paise.
+- Keep JavaScript ES modules and use `async`/`await`. Meaningful `try`/`catch` is for translation, recovery or cleanup; do not swallow errors or add catches that only rethrow. Express 5 async errors flow to centralized middleware.
+- Validate inputs at trust boundaries with strict Zod schemas. Reject unexpected fields; never accept client-controlled roles, prices, verification or account status.
+- Expected operational failures use `AppError` with HTTP status and stable code. Preserve centralized not-found/error handling and standard response helpers; never expose internals, secrets or production stacks.
+- Keep code focused and readable; apply SOLID where useful and favor DRY, KISS, YAGNI, early returns and meaningful comments.
+- Preserve backward compatibility where required; avoid magic numbers, premature abstractions and duplicated business rules.
+- Await asynchronous work; run independent work concurrently only when order is not required. Use `finally` for cleanup, meaningful catches for translation/recovery, Express 5 native async propagation, and prevent unhandled rejections.
+- Translate database/provider errors centrally. Log once at the appropriate boundary; workers use bounded policy-driven retries and surface failures. Do not add repetitive rethrows or swallow exceptions.
+- Version APIs under `/api/v1`. Store money as integer paise.
+- Reuse `Greenmince_Backend/.env`; never read, print, commit, duplicate or expose its contents. Do not use production services/credentials in development or tests. Keep `.env.example` synthetic and credential-free.
+- Obtain explicit approval before adding/removing/upgrading dependencies. Keep CI aligned with lockfile/runtime and quality checks.
+- Never commit or push automatically; preserve history/remotes; do not reset, force-push, discard user work or modify unrelated files. Report every file changed.
 
-## Layer responsibilities
+## Authentication and privacy requirements
 
-- **Routes:** register endpoints and compose route-specific middleware.
-- **Validation:** define Zod schemas and validate untrusted request input at system boundaries.
-- **Controllers:** translate HTTP requests into application calls and shape HTTP responses; keep them lightweight.
-- **Services:** implement business rules, workflows, and coordination across modules.
-- **Repositories:** encapsulate complex database access when that separation is justified.
-- **Models:** define Mongoose schemas, constraints, and indexes in the centralized models folder.
-- **Middleware:** handle reusable HTTP concerns such as authentication, authorization, request validation, and error responses.
-- **Utilities:** provide small, focused helpers that are reusable and do not own business workflows.
-- **Configuration:** load and validate environment and infrastructure settings in `src/config`.
-- **Workers:** execute background jobs and apply appropriate failure handling, retry, and idempotency policies.
-- **External integration adapters:** isolate communication and provider-specific behavior for third-party services.
+Verified Greenmince email addresses are immutable through strict validation, explicit update allowlists, service rules, model-level protection and tests; Mongoose immutability alone is insufficient. Never implement email-change APIs. Google identity must not overwrite stored email. Do not persist customer device IDs/names, user-agent, browser/OS, fingerprints, location or IP history in session records. Session IDs are permitted for rotation, expiry and revocation; limited-retention IP abuse controls must not become device tracking. Separate customer and administrator contexts. Public customer registration cannot create/assign administrators. Redact credentials, OTPs, tokens, passwords and sensitive claims from logs. Single-use authentication credentials require atomic consumption and replay/concurrency tests. Authentication changes require security regression testing, immediate-revocation checks and concurrency coverage. No unresolved critical/high-severity authentication defects may remain before merge; document residual risks.
 
-Keep each layer within its responsibility and propagate errors to the layer that can handle them appropriately.
+Before authentication implementation, read the approved specifications in `docs/auth/`. Do not implement recommendations marked pending owner approval; report conflicts between documents and confirmed requirements. Keep auth files in corresponding `auth/` subfolders and all auth request schemas in `src/validations/auth/`. Both `email` and `emailNormalized` are immutable after verification. Every email OTP expires after exactly 300 seconds from backend issuance (`AUTH_OTP_TTL_SECONDS=300`); the backend checks expiry and a normal session is forbidden until required email verification succeeds. Never auto-link Google by matching email alone. Admin sessions have a fixed 24-hour absolute deadline and refresh cannot extend it. `AUTH_ENABLED=false` must make auth routes unavailable, never bypass authorization. Do not expose credentials outside their authorized transfer channel or store access/refresh tokens in persistent frontend storage. Test atomic single-use operations, security regressions and concurrency; ensure Vitest/CI discover those suites and use isolated replica-set MongoDB for transaction tests. Do not expose partial auth endpoints. No unresolved critical/high auth defects before merge; report actual test results.
 
-## Coding principles
+## Testing and delivery
 
-- Apply SOLID principles where they improve clarity or changeability. Favor DRY, KISS, and YAGNI.
-- Separate concerns and give each function and module a focused responsibility.
-- Use consistent, descriptive names and readable JavaScript.
-- Prefer early returns and guard clauses over unnecessary nesting.
-- Avoid magic numbers, unexplained constants, duplicated business logic, premature optimization, and overengineering.
-- Comments should explain intent, constraints, or non-obvious decisions rather than restate the code.
-- Validate external input at trust boundaries.
-- Never trust client-supplied prices, permissions, roles, or payment status; derive or verify authoritative values on the server.
-- Maintain backward compatibility where the task requires it.
-- Write relevant tests alongside functionality.
-- Do not hardcode credentials or environment-specific values.
+Add relevant success, invalid-input, failure, authorization, business-rule and race tests for code changes. Do not alter tests to conceal implementation failures. Independent QA checks layer responsibilities, safe errors, authz, resource cleanup, race/idempotency behavior and bounded retries. Use isolated test infrastructure and synthetic configuration; never test destructive operations against live Atlas or production integrations. Test auth adapter seams with fakes/mocks and ensure no unhandled async rejection. Run authorized lint, format, tests and dependency checks; report actual results and failures. Do not run file-mutating commands unless the task authorizes those changes.
 
-## Asynchronous programming
+CI validates changes; it does not deploy. Require `npm ci`, dependency integrity, lint, formatting, tests and high/critical audit checks without live credentials/services. Keep CI aligned with lockfile/runtime, review results before merge, and configure branch protection after successful CI.
 
-- Prefer `async`/`await` for asynchronous operations. Avoid unnecessary `.then()` and `.catch()` chains.
-- Use `try`/`catch` when meaningful translation, recovery, cleanup, or handling is needed. Never silently swallow exceptions, and do not add repetitive catches that only rethrow an unchanged error.
-- Use `finally` for necessary resource cleanup.
-- Run independent asynchronous operations concurrently with `Promise.all` when appropriate; do not parallelize operations with dependencies or ordering requirements.
-- Avoid unnecessary `async` declarations. Await asynchronous work or explicitly manage its lifecycle and rejection handling.
-- Prevent unhandled promise rejections, including in event listeners and background jobs.
-- Use the installed Express version's supported asynchronous error propagation. Avoid redundant async-handler wrappers where native framework support is sufficient.
+## Workflow and completion report
 
-## Error handling
-
-Use a centralized error-handling design for the backend:
-
-- Represent expected operational failures with a custom application error class carrying an appropriate HTTP status and stable machine-readable code.
-- Route errors through centralized Express error-handling middleware and a dedicated not-found middleware.
-- Return a consistent API error response structure with safe client-facing messages and codes.
-- Use appropriate HTTP status codes and avoid exposing implementation details in responses.
-- Return safe validation errors that identify invalid fields without echoing secrets or sensitive input.
-- Centralize translation of database and external integration errors into application errors.
-- Distinguish expected operational errors from unexpected programming errors.
-- Never expose credentials, internal database details, or production stack traces to clients or logs.
-- Avoid duplicate error logging across controllers, services, middleware, and the final error handler; log once at the appropriate boundary.
-- Controllers and services must propagate errors to centralized handling rather than hiding them.
-- Background jobs must record and surface failures appropriately and use bounded, policy-driven retries for retryable errors.
-
-These are architectural requirements. Implement error infrastructure only when requested by the task.
-
-## Environment and security
-
-- Reuse `Greenmince_Backend/.env`; do not create duplicate actual environment files.
-- Never expose, log, or commit credentials. Do not print secret values in reports.
-- Verify sensitive files are excluded from Git when repository state is available.
-- Do not use production databases or credentials during development or testing.
-- Do not introduce insecure temporary implementations.
-- Enforce authorization and business rules on the server; never rely on client assertions for prices, permissions, or payment state.
-
-## Testing and independent QA
-
-- Add relevant automated tests alongside new functionality. Cover successful behavior, invalid input, failure scenarios, authorization, and business rules as applicable.
-- Do not modify tests merely to hide implementation failures. Report actual results and unresolved failures; never claim tests passed unless they ran successfully.
-- Implementation and independent QA agents should check:
-  - async work is awaited or intentionally managed, with no unhandled rejections;
-  - errors propagate correctly and API errors remain consistent and safe;
-  - routes, validation, controllers, services, repositories, models, and adapters respect layer responsibilities;
-  - inputs are validated and authorization is enforced at trust boundaries;
-  - resources are cleaned up when required;
-  - tests cover success and failure paths;
-  - race conditions, state transitions, and idempotency are handled where relevant;
-  - retries are bounded and suitable for the failure type;
-  - changes avoid unnecessary complexity and architectural violations.
-- Run relevant tests and checks when authorized. Do not run commands that modify files unless the task authorizes those changes.
-
-## Continuous integration
-
-- Keep the backend GitHub Actions CI workflow aligned with the backend lockfile, runtime pin, and required quality checks. CI must use `npm ci`, run without production credentials or live services, and fail on lint, formatting, test, dependency-integrity, or high/critical audit failures.
-- CI validates changes; it does not deploy them. Review workflow results before merging. Repository owners must configure branch protection and required status checks after the workflow has completed successfully at least once.
-
-## Git and file changes
-
-- Preserve existing Git history and remote configuration.
-- Do not automatically commit or push.
-- Do not force-push, reset, or discard existing changes.
-- Do not modify unrelated files.
-- Report all files created, modified, or deleted.
-- Get explicit approval before Git operations that change repository history.
-- Install additional dependencies only with explicit approval.
-
-## Codex execution workflow
-
-For every implementation or QA task:
-
-1. Understand the request and inspect relevant existing files.
-2. Identify scope and distinguish implementation requirements from verification work.
-3. Follow the existing architecture and standards in this document.
-4. Implement only requested functionality and avoid unrelated changes.
-5. Execute relevant tests and checks when authorized.
-6. Report implementation or QA findings, actual verification results, issues, assumptions, and incomplete work.
-7. Stop and wait for the next instruction.
-
-Ask for clarification when a business requirement is unclear instead of inventing business rules.
-
-## Completion report
-
-After each implementation or QA task, report:
-
-- Task objective and implementation summary or QA scope.
-- Files created, modified, or deleted.
-- Dependencies added or changed.
-- Tests and checks executed and their actual results.
-- Issues or blockers.
-- Assumptions and architectural decisions.
-- Recommended next step.
+Inspect repository state and relevant code before changes. Stop if the requested branch/state prerequisites fail. Implement only authorized scope, preserve existing behavior, verify changes and report objective, files changed, dependency changes, checks and real outcomes, blockers, assumptions/decisions and recommended next step. Ask when business rules are unclear. Stop after the requested task.

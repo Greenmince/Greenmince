@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import { z } from 'zod';
 import { fileURLToPath } from 'node:url';
+import { AuthConfigurationError, validateAuthConfiguration } from './auth/authConfig.js';
 
 const envFilePath = fileURLToPath(new URL('../../.env', import.meta.url));
 const supportedLogLevels = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'];
@@ -21,6 +22,11 @@ const positiveIntegerSchema = z.preprocess(
   parsePositiveInteger,
   z.number().int().min(1).max(2147483647),
 );
+const booleanSchema = z.preprocess((value) => {
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return value;
+}, z.boolean());
 
 function hasValidStandardMongoHosts(uri) {
   const match = /^mongodb:\/\/(?:[^@/?#]+@)?([^/?#]+)(?:\/[^?#]*)?(?:\?[^#]*)?$/.exec(uri);
@@ -126,6 +132,7 @@ const environmentSchema = z.object({
   RATE_LIMIT_WINDOW_MS: positiveIntegerSchema.default(900000),
   RATE_LIMIT_MAX_REQUESTS: positiveIntegerSchema.default(300),
   SHUTDOWN_TIMEOUT_MS: positiveIntegerSchema.default(10000),
+  AUTH_ENABLED: booleanSchema.default(false),
 });
 
 export class EnvironmentValidationError extends Error {
@@ -151,7 +158,19 @@ export function validateEnvironment(environment) {
     throw new EnvironmentValidationError(invalidVariables);
   }
 
-  return Object.freeze(result.data);
+  let authConfiguration = Object.freeze({ enabled: false });
+  if (result.data.AUTH_ENABLED) {
+    try {
+      authConfiguration = validateAuthConfiguration(environment);
+    } catch (error) {
+      if (error instanceof AuthConfigurationError) {
+        throw new EnvironmentValidationError(error.invalidVariables);
+      }
+      throw error;
+    }
+  }
+
+  return Object.freeze({ ...result.data, auth: authConfiguration });
 }
 
 export function validateStartupEnvironment(environment) {

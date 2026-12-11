@@ -12,6 +12,11 @@ import { notFound } from './middleware/notFound.js';
 import { requestId } from './middleware/requestId.js';
 import { AppError } from './utils/AppError.js';
 import { sendSuccess } from './utils/successResponse.js';
+import {
+  createAdminAuthRoutes,
+  createAuthRoutes,
+  createProfileRoutes,
+} from './routes/auth/auth.routes.js';
 
 const defaultConfiguration = validateEnvironment({});
 
@@ -23,6 +28,7 @@ export function createApp({
   logger,
   httpLogger,
   apiRateLimiter,
+  authService,
 } = {}) {
   const app = express();
   const appLogger =
@@ -63,6 +69,11 @@ export function createApp({
 
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
+  if (configuration.AUTH_ENABLED && configuration.auth?.enabled) {
+    app.use('/api/v1/auth', createAuthRoutes({ configuration, service: authService }));
+    app.use('/api/v1/admin/auth', createAdminAuthRoutes({ configuration, service: authService }));
+    app.use('/api/v1', createProfileRoutes({ configuration, service: authService }));
+  }
   app.use(notFound);
   app.use(errorHandler);
 
