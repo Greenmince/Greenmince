@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../../src/utils/AppError.js';
-import { sendRegistrationOtp } from '../../../src/services/auth/email.service.js';
+import {
+  createSmtpTransport,
+  sendRegistrationOtp,
+} from '../../../src/services/auth/email.service.js';
 import { createEnabledAuthConfiguration } from '../../fixtures/auth/enabledConfiguration.js';
 
 const smtp = createEnabledAuthConfiguration().auth.smtp;
@@ -13,6 +16,23 @@ const baseMessage = {
 };
 
 describe('registration email delivery', () => {
+  it('creates a bounded authenticated SMTP transport with content access disabled', () => {
+    const transport = createSmtpTransport(smtp);
+    expect(transport.options).toMatchObject({
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      auth: { user: smtp.user, pass: smtp.password },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    });
+    expect(transport.options.tls?.rejectUnauthorized).not.toBe(false);
+    transport.close();
+  });
+
   it('sends a five-minute branded text and escaped HTML message through the injected transport', async () => {
     const sendMail = vi.fn().mockResolvedValue({ messageId: 'test-only' });
     await sendRegistrationOtp({ ...baseMessage, name: '<Asha & Co>', transport: { sendMail } });
