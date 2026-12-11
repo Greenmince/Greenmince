@@ -21,18 +21,6 @@ jobs:
     name: Backend Quality Checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      mongodb:
-        image: mongo:7.0.50
-        command:
-          ["--port", "27018", "--replSet", "greenmince-test", "--bind_ip_all"]
-        ports:
-          - 27018:27018
-        options: >-
-          --health-cmd "mongosh --port 27018 --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 24
     defaults:
       run:
         working-directory: Greenmince_Backend
@@ -67,10 +55,39 @@ jobs:
       - name: Check Prettier formatting
         run: npm run format:check
 
+      - name: Start isolated MongoDB container
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_id=$(docker run --detach \
+            --name greenmince-ci-mongodb \
+            --publish 127.0.0.1:27018:27018 \
+            mongo:7.0.50-jammy \
+            --port 27018 \
+            --replSet greenmince-test \
+            --bind_ip_all)
+          echo "GREENMINCE_MONGO_CONTAINER_ID=$container_id" >> "$GITHUB_ENV"
+
+          ready=false
+          for attempt in {1..60}; do
+            if docker exec greenmince-ci-mongodb mongosh --port 27018 --quiet --eval 'db.adminCommand({ ping: 1 }).ok' >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [[ "$ready" != true ]]; then
+            echo "MongoDB did not respond to ping within 120 seconds. Container logs follow:" >&2
+            docker logs greenmince-ci-mongodb >&2 || true
+            exit 1
+          fi
+
       - name: Initialize isolated MongoDB replica set
         shell: bash
         run: |
-          node --input-type=module <<'NODE'
+          set -euo pipefail
+          if ! node --input-type=module <<'NODE'
           import mongoose from 'mongoose';
           const uri = 'mongodb://127.0.0.1:27018/admin?directConnection=true';
           await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
@@ -96,6 +113,11 @@ jobs:
           await mongoose.disconnect();
           if (!primary) throw new Error('MongoDB replica set did not become primary within 120 seconds.');
           NODE
+          then
+            echo "MongoDB replica-set initialization or primary verification failed. Container logs follow:" >&2
+            docker logs greenmince-ci-mongodb >&2 || true
+            exit 1
+          fi
 
       - name: Run tests and generate coverage
         env:
@@ -115,3 +137,11 @@ jobs:
           path: Greenmince_Backend/coverage/
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Remove isolated MongoDB container
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${GREENMINCE_MONGO_CONTAINER_ID:-}" ]]; then
+            docker rm --force "$GREENMINCE_MONGO_CONTAINER_ID" >/dev/null 2>&1 || true
+          fi
