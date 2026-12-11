@@ -3,7 +3,7 @@ name: Backend CI
 on:
   push:
     branches:
-      - '**'
+      - "**"
   pull_request:
     branches:
       - main
@@ -21,6 +21,18 @@ jobs:
     name: Backend Quality Checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      mongodb:
+        image: mongo:7.0.50
+        command:
+          ["--port", "27018", "--replSet", "greenmince-test", "--bind_ip_all"]
+        ports:
+          - 27018:27018
+        options: >-
+          --health-cmd "mongosh --port 27018 --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
     defaults:
       run:
         working-directory: Greenmince_Backend
@@ -55,8 +67,42 @@ jobs:
       - name: Check Prettier formatting
         run: npm run format:check
 
+      - name: Initialize isolated MongoDB replica set
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import mongoose from 'mongoose';
+          const uri = 'mongodb://127.0.0.1:27018/admin?directConnection=true';
+          await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+          try {
+            await mongoose.connection.db.admin().command({
+              replSetInitiate: {
+                _id: 'greenmince-test',
+                members: [{ _id: 0, host: '127.0.0.1:27018' }],
+              },
+            });
+          } catch (error) {
+            if (error.codeName !== 'AlreadyInitialized') throw error;
+          }
+          let primary = false;
+          for (let attempt = 0; attempt < 60; attempt += 1) {
+            const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+            if (hello.setName === 'greenmince-test' && hello.isWritablePrimary === true) {
+              primary = true;
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
+          await mongoose.disconnect();
+          if (!primary) throw new Error('MongoDB replica set did not become primary within 120 seconds.');
+          NODE
+
       - name: Run tests and generate coverage
-        run: npm run test:coverage
+        env:
+          NODE_ENV: test
+          REQUIRE_AUTH_DB_TESTS: "true"
+          AUTH_TEST_MONGODB_URI: mongodb://127.0.0.1:27018/greenmince_auth_test?replicaSet=greenmince-test
+        run: npm run test:coverage -- --pool=threads --fileParallelism=false
 
       - name: Audit dependencies
         run: npm audit --audit-level=high

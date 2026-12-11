@@ -1,0 +1,73 @@
+import mongoose from 'mongoose';
+import { AUTH_AUDIT_EVENT } from '../constants/auth/auth.constants.js';
+
+const allowedEvents = new Set(Object.values(AUTH_AUDIT_EVENT));
+const safeReasonCode = (value) => /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
+const metadataSchema = new mongoose.Schema(
+  {
+    context: { type: String, enum: ['customer', 'admin'] },
+    method: { type: String, enum: ['password', 'google', 'otp', 'totp'] },
+    reasonCode: { type: String, maxlength: 64, validate: safeReasonCode },
+    count: { type: Number, min: 0, max: 1000000, validate: Number.isSafeInteger },
+    credentialVersion: { type: Number, min: 0, validate: Number.isSafeInteger },
+  },
+  { _id: false, strict: 'throw' },
+);
+
+const schema = new mongoose.Schema(
+  {
+    actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    eventName: {
+      type: String,
+      required: true,
+      maxlength: 100,
+      validate: (value) =>
+        allowedEvents.has(value) || /^(order|payment|admin|system)\.[a-z0-9_.]+$/.test(value),
+    },
+    targetType: {
+      type: String,
+      required: true,
+      enum: ['user', 'session', 'challenge', 'refresh_token', 'admin', 'order', 'payment'],
+    },
+    targetId: { type: String, maxlength: 128, match: /^[A-Za-z0-9_-]+$/ },
+    result: { type: String, required: true, enum: ['success', 'failure', 'denied'] },
+    reasonCode: { type: String, maxlength: 64, validate: safeReasonCode },
+    requestId: { type: String, maxlength: 128, match: /^[A-Za-z0-9_-]+$/ },
+    occurredAt: { type: Date, required: true, default: Date.now, immutable: true },
+    metadata: { type: metadataSchema, default: undefined },
+    purgeAt: { type: Date, required: true },
+  },
+  { collection: 'auditLogs', timestamps: false, strict: 'throw' },
+);
+
+schema.index({ actorId: 1, occurredAt: -1 }, { name: 'audit_actor_time' });
+schema.index({ eventName: 1, occurredAt: -1 }, { name: 'audit_event_time' });
+schema.index({ targetType: 1, targetId: 1, occurredAt: -1 }, { name: 'audit_target_time' });
+schema.index({ purgeAt: 1 }, { expireAfterSeconds: 0, name: 'audit_purge_ttl' });
+schema.pre('validate', function validateRetention() {
+  if (this.purgeAt && this.occurredAt && this.purgeAt < this.occurredAt) {
+    throw new Error('Audit cleanup cannot precede event time.');
+  }
+});
+for (const operation of [
+  'updateOne',
+  'updateMany',
+  'findOneAndUpdate',
+  'replaceOne',
+  'findOneAndReplace',
+  'deleteOne',
+  'deleteMany',
+  'findOneAndDelete',
+]) {
+  schema.pre(operation, function prohibitAuditMutation() {
+    throw new Error('Audit records are append-only and retention-managed.');
+  });
+}
+schema.pre('bulkWrite', function prohibitAuditBulkMutation(operations) {
+  if ((operations ?? []).length > 0) {
+    throw new Error('Audit bulk writes are prohibited; use validated append operations.');
+  }
+});
+
+export const AuditLog = mongoose.models.AuditLog ?? mongoose.model('AuditLog', schema);
+export default AuditLog;

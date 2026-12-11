@@ -73,6 +73,99 @@ npm run lint
 npm run format:check
 ```
 
+## Authentication foundation status
+
+Customer authentication currently includes email/password registration and login, email OTP resend and verification, password recovery and reset, password change/setup, Google registration/login, additional Google email verification, explicit account linking/unlinking, recent authentication, refresh, logout and logout-all. Routes are mounted below `/api/v1/auth`; the endpoint contracts and request/response behavior are listed in `../docs/auth/04-authentication-api-contracts.md`. Registration creates no permanent user until email OTP consumption commits. Recovery never creates a normal session, password reset revokes sessions and requires a later login, and Google account linking requires recent proof of the existing account plus a nonce-bound Google identity with the same normalized email. Google matching email alone never links accounts. Credentials transfer only through their designated HTTP-only cookies or intended verification channel. Administrator email/password registration, OTP verification, login, fixed 24-hour session management, password recovery/change, and customer/admin self-profile APIs are implemented in Step 20.7. MFA/TOTP, invitations, administrator Google login and hierarchy are excluded. Administrator email OTP recovery is mailbox-dependent and has phishing/compromise risk. Production admin exposure is blocked pending Cloudflare Access protection for frontend and API, signed identity validation, verified-email matching and direct-origin bypass prevention. Cloudflare is not configured by this change. No customer device tracking is stored.
+
+Authentication endpoints are mounted only when `AUTH_ENABLED=true` and the complete auth configuration validates. `AUTH_ENABLED=false` keeps these routes unavailable. Enabling authentication requires `AUTH_JWT_SECRET`, `AUTH_JWT_KEY_ID`, `AUTH_JWT_ISSUER`, distinct customer/admin audiences, `AUTH_OTP_HMAC_KEY`, `AUTH_REFRESH_TOKEN_HMAC_KEY`, `AUTH_CSRF_SECRET`, `AUTH_RATE_LIMIT_HMAC_KEY`, SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`) and `AUTH_EMAIL_FROM`. All cryptographic keys must be distinct canonical base64url encodings of at least 32 random bytes; example values are placeholders and must never be used. Production requires `AUTH_COOKIE_SECURE=true` and trusted HTTPS origins. OTP lifetime is fixed at 300 seconds; customer sessions are at most 30 days and administrator sessions exactly 24 hours. Google sign-in remains disabled unless `AUTH_GOOGLE_ENABLED=true` and one or more configured `AUTH_GOOGLE_CLIENT_IDS` are supplied; optional `AUTH_GOOGLE_TRUSTED_WORKSPACE_DOMAINS` controls which verified Workspace domains are authoritative. Gmail identities are authoritative; other emails require Greenmince OTP. Admin registration additionally requires `ADMIN_ALLOWED_EMAILS`, a comma-separated exact email allowlist; missing/empty configuration denies registration. This setting does not protect administrator login or API access and is not a Cloudflare identity assertion.
+
+OTP and security notification email use Nodemailer. Local tests inject a fake sender and never connect to SMTP. Live delivery has not been verified by this implementation batch. Google tests inject the identity verifier and never call Google. Configuration fails closed when authentication is enabled but required secrets or SMTP values are missing/invalid.
+
+Authentication database integration tests require an isolated local replica set and an explicit `AUTH_TEST_MONGODB_URI` targeting `greenmince_auth_test`. The test guard rejects Atlas/SRV, remote hosts and other database names and cleanup only drops that exact test database. No fallback to `MONGODB_URI` is permitted. Unit tests do not need MongoDB. Database suites share this database, so run test files sequentially with `--fileParallelism=false`. CI requires the test URI and runs the same combined coverage command against a disposable MongoDB 7.0.50 replica set; database suites cannot silently skip there.
+
+For a disposable local Windows test replica set, use a new temporary data directory and an available port. Start the already-installed MongoDB server in a separate terminal (do not install binaries for this task):
+
+```powershell
+$testDbPath = Join-Path $env:TEMP 'greenmince-auth-mongo-test'
+if (Test-Path -LiteralPath $testDbPath) { throw 'Choose a fresh temporary data directory.' }
+New-Item -ItemType Directory -Path $testDbPath | Out-Null
+& 'C:\Program Files\MongoDB\Server\7.0\bin\mongod.exe' --dbpath $testDbPath --bind_ip 127.0.0.1 --port 27018 --replSet greenmince-test
+```
+
+In a second terminal, initiate the local replica set once. This sends a command only to loopback MongoDB:
+
+```powershell
+node --input-type=module -e "import mongoose from 'mongoose'; await mongoose.connect('mongodb://127.0.0.1:27018/admin?directConnection=true'); await mongoose.connection.db.admin().command({ replSetInitiate: { _id: 'greenmince-test', members: [{ _id: 0, host: '127.0.0.1:27018' }] } }); await mongoose.disconnect();"
+```
+
+Verify primary readiness before testing:
+
+```powershell
+node --input-type=module -e "import mongoose from 'mongoose'; await mongoose.connect('mongodb://127.0.0.1:27018/admin?directConnection=true'); const hello = await mongoose.connection.db.admin().command({ hello: 1 }); console.log(JSON.stringify({ setName: hello.setName, isWritablePrimary: hello.isWritablePrimary, me: hello.me, hosts: hello.hosts })); await mongoose.disconnect(); if (hello.setName !== 'greenmince-test' || hello.isWritablePrimary !== true) process.exit(1);"
+```
+
+After the node becomes primary, run the guarded suites sequentially from this directory. For a combined coverage run, serialize test files because both database suites intentionally drop the same dedicated test database; this does not alter the default Vitest configuration:
+
+```powershell
+$env:NODE_ENV = 'test'
+$env:AUTH_TEST_MONGODB_URI = 'mongodb://127.0.0.1:27018/greenmince_auth_test?replicaSet=greenmince-test'
+npm test -- tests/integration/auth/persistence.integration.test.js
+npm test -- tests/concurrency/auth/authStateFence.test.js
+npm run test:coverage -- --pool=threads --fileParallelism=false
+Remove-Item Env:AUTH_TEST_MONGODB_URI
+Remove-Item Env:NODE_ENV
+```
+
+The database guard rejects non-test mode, missing explicit URI, SRV, remote/alternate hosts, credentials, extra URI options, other database names and a replica set that does not report the expected one-member primary topology. It checks topology before any cleanup. Each suite drops only `greenmince_auth_test` before and after its run. Stop the temporary server with Ctrl+C when finished. To remove the dedicated temporary data directory afterward, confirm the resolved path is the exact child created under `$env:TEMP` before deleting it:
+
+```powershell
+$expectedDbPath = Join-Path $env:TEMP 'greenmince-auth-mongo-test'
+if ((Resolve-Path $expectedDbPath).Path -eq [System.IO.Path]::GetFullPath($expectedDbPath)) {
+  Remove-Item -LiteralPath $expectedDbPath -Recurse
+}
+```
+
+Use a fresh, uniquely named temp directory for each run if that exact path already exists. The test database is disposable; never point it at application configuration or Atlas.
+
+## Local development and pending integrations
+
+Use Node.js 22.23.3 and npm 10.9.9. From a Windows terminal:
+
+```powershell
+cd C:\Users\HP\OneDrive\Desktop\Greenmince\Greenmince_Backend
+node --version
+npm --version
+npm ci
+```
+
+Ordinary backend feature development does not require authentication credentials: with `AUTH_ENABLED=false`, auth routes stay unavailable while health/readiness and unrelated backend work retain their behavior. Configure a development-only `MONGODB_URI` when running the server. Do not copy values from production and do not use the automated test database for manual work.
+
+The automated fixtures provide synthetic auth configuration, fake email delivery and a mocked Google verifier. They do not read the actual `.env`, contact SMTP/Google, or require actual provider credentials. Run the existing checks from this directory:
+
+```powershell
+npm ls --depth=0
+npm run lint
+npm run format:check
+npm test
+npm run test:coverage
+npm audit --audit-level=high
+```
+
+Database suites require the dedicated loopback replica-set setup documented above and use only `AUTH_TEST_MONGODB_URI` for `greenmince_auth_test`. Run the complete database-enabled coverage suite sequentially with `npm run test:coverage -- --pool=threads --fileParallelism=false` after setting `NODE_ENV=test` and the explicitly guarded test URI. The suites drop their dedicated test database; never point that variable at a manual, application, staging, or production database.
+
+Authentication-enabled server startup requires the complete validated auth configuration and SMTP values even when Google is disabled. The checked-in `.env.example` is a template with placeholders, not a working configuration. For safe manual authentication, use a separate local replica set/database, distinct locally generated auth keys, a valid allowlisted test email, and an actual SMTP test account only when the owner begins the deferred provider-integration phase. Do not put synthetic SMTP placeholders in the actual `.env` and attempt delivery. Never bypass validation or expose OTPs through a development endpoint. Configure `AUTH_GOOGLE_ENABLED=true` and Google client IDs only during the separately approved Google integration phase.
+
+### Mandatory Backend Integration and External Service Configuration phase — pending
+
+These tasks are not required to merge the development branch when local quality checks pass. They remain mandatory before the named integration acceptance or production release:
+
+- **Authentication integration acceptance:** actual SMTP setup and delivery checks for registration/recovery OTPs and security notifications; Google Web application client ID and exact authorized JavaScript origins; real browser checks for Google registration/login, additional email verification, linking/unlinking, cookies, CSRF, CORS and sessions; remaining security-sensitive test gaps; administrator access removal and session revocation verification.
+- **Database integration acceptance:** isolated Atlas staging configuration; transactions, indexes, permissions, connectivity, migration safety, backup and restore verification.
+- **Feature integration acceptance:** configure image storage, payment sandbox/production, queues/background jobs, real-time communication, notifications and error monitoring as each corresponding feature is developed.
+- **Production release:** client-owned domain and subdomains, HTTPS, exact CORS origins, trusted reverse-proxy behavior, production secrets, Cloudflare Access deny-by-default for admin frontend and APIs, signed identity verification, verified-email matching, origin-bypass prevention, customer/admin isolation, and coordinated Cloudflare/application session revocation.
+
+Production hostnames are planned as `greenmince.com`, `admin.greenmince.com` and `api.greenmince.com`; none is configured here. Client ownership includes domains, Cloudflare, hosting, Atlas, SMTP, Google configuration, credentials, billing, and independent management of approved administrator emails after handover. `ADMIN_ALLOWED_EMAILS` controls registration only; it does not disable an existing administrator. MFA remains intentionally deferred. Do not describe administrator access as production-ready until Cloudflare protects both the admin site and API and the origin verifies signed identity while preventing bypass.
+
 ## GitHub Actions CI
 
 The `Backend CI` workflow runs on every branch push, on pull requests targeting `main`, and when manually started with `workflow_dispatch` from the repository's Actions tab. A push to this feature branch triggers CI for that commit and updates its open pull request. Manual dispatch becomes available after the workflow exists on the default branch. CI uses Node.js from the root `.nvmrc`, installs the backend lockfile with `npm ci`, and runs `npm ls --depth=0`, ESLint, Prettier check, the Vitest coverage suite, and `npm audit --audit-level=high`.
@@ -91,3 +184,11 @@ npm run test:coverage -- --pool=threads
 On Windows, a missing shutdown log was once observed through the npm/Nodemon development wrapper; direct `node src/server.js` shutdown completed correctly. No wrapper-specific lifecycle workaround is configured.
 
 The test suite uses synthetic configuration and mocked infrastructure; it does not load the actual `.env` or connect to MongoDB or external services.
+
+## Administrator access and profile APIs (Step 20.7)
+
+Admin routes are under `/api/v1/admin/auth`; user self-profile routes are `GET/PATCH /api/v1/users/me` for customers and `GET/PATCH /api/v1/admin/users/me` for administrators. Admin registration requires `ADMIN_ALLOWED_EMAILS`, a comma-separated list of exact email addresses normalized by the application. Set it in the existing backend environment through the deployment secret/configuration mechanism; keep `.env.example` values synthetic. A missing or empty allowlist fails closed for admin registration and does not promote existing customer accounts. Admin email verification uses the common five-minute OTP policy. Customer profile changes may set name/mobile; admin may set name only. Email is immutable.
+
+Removing an address from `ADMIN_ALLOWED_EMAILS` blocks new or still-pending registration at its next check; it does not suspend an existing administrator or prevent that account from logging in. To remove active access, suspend the account and revoke its sessions, and update the client-managed Cloudflare Access policy in production.
+
+In production the client-owned Cloudflare account must enforce deny-by-default Access policies for both `admin.greenmince.com` and administrator API paths, validate signed Access identity at the origin, match identity email to the verified application admin, and prevent direct-origin bypass. Protecting only the admin frontend is insufficient. Customer APIs remain public under their separate policy. Cloudflare removal must be coordinated with application session revocation. Client owns domain, Cloudflare, hosting, Atlas, SMTP, Google configuration, administrator email policies, credentials, billing and ongoing administration; access-policy management after handover must not depend on the developer. This repository change does not configure Cloudflare or claim production readiness.
