@@ -16,6 +16,7 @@ describe('CORS configuration', () => {
     expect(response.status).toBe(200);
     expect(response.headers['access-control-allow-origin']).toBe('https://shop.example.com');
     expect(response.headers['access-control-allow-credentials']).toBe('true');
+    expect(response.headers['access-control-expose-headers']).toContain('ETag');
     expect(response.headers.vary).toContain('Origin');
   });
 
