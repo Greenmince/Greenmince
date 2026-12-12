@@ -5,6 +5,7 @@ export function createCorsMiddleware(configuration) {
   const allowedOrigins = new Set(configuration.CORS_ORIGINS);
 
   return cors({
+    exposedHeaders: ['ETag'],
     origin(origin, callback) {
       if (origin === undefined || allowedOrigins.has(origin)) {
         callback(null, true);

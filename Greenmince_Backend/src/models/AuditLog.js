@@ -1,7 +1,8 @@
 import mongoose from 'mongoose';
 import { AUTH_AUDIT_EVENT } from '../constants/auth/auth.constants.js';
+import { CATALOG_AUDIT_EVENTS, CATALOG_AUDIT_FIELDS } from '../constants/catalog.constants.js';
 
-const allowedEvents = new Set(Object.values(AUTH_AUDIT_EVENT));
+const allowedEvents = new Set([...Object.values(AUTH_AUDIT_EVENT), ...CATALOG_AUDIT_EVENTS]);
 const safeReasonCode = (value) => /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
 const metadataSchema = new mongoose.Schema(
   {
@@ -10,6 +11,10 @@ const metadataSchema = new mongoose.Schema(
     reasonCode: { type: String, maxlength: 64, validate: safeReasonCode },
     count: { type: Number, min: 0, max: 1000000, validate: Number.isSafeInteger },
     credentialVersion: { type: Number, min: 0, validate: Number.isSafeInteger },
+    changedFields: {
+      type: [{ type: String, enum: CATALOG_AUDIT_FIELDS }],
+      validate: (fields) => fields.length <= 20 && new Set(fields).size === fields.length,
+    },
   },
   { _id: false, strict: 'throw' },
 );
@@ -27,7 +32,19 @@ const schema = new mongoose.Schema(
     targetType: {
       type: String,
       required: true,
-      enum: ['user', 'session', 'challenge', 'refresh_token', 'admin', 'order', 'payment'],
+      enum: [
+        'user',
+        'session',
+        'challenge',
+        'refresh_token',
+        'admin',
+        'order',
+        'payment',
+        'category',
+        'ingredient',
+        'product',
+        'product_variant',
+      ],
     },
     targetId: { type: String, maxlength: 128, match: /^[A-Za-z0-9_-]+$/ },
     result: { type: String, required: true, enum: ['success', 'failure', 'denied'] },

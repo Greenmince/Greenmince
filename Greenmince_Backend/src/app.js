@@ -17,6 +17,8 @@ import {
   createAuthRoutes,
   createProfileRoutes,
 } from './routes/auth/auth.routes.js';
+import { createAdminCatalogRoutes } from './routes/catalog/adminCatalog.routes.js';
+import { createPublicCatalogRoutes } from './routes/catalog/publicCatalog.routes.js';
 
 const defaultConfiguration = validateEnvironment({});
 
@@ -69,9 +71,11 @@ export function createApp({
 
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
+  app.use('/api/v1/catalog', createPublicCatalogRoutes());
   if (configuration.AUTH_ENABLED && configuration.auth?.enabled) {
     app.use('/api/v1/auth', createAuthRoutes({ configuration, service: authService }));
     app.use('/api/v1/admin/auth', createAdminAuthRoutes({ configuration, service: authService }));
+    app.use('/api/v1/admin', createAdminCatalogRoutes({ configuration }));
     app.use('/api/v1', createProfileRoutes({ configuration, service: authService }));
   }
   app.use(notFound);
