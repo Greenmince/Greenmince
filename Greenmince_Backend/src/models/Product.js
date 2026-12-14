@@ -9,6 +9,7 @@ import {
   VARIANT_UNITS,
 } from '../constants/catalog.constants.js';
 import { normalizeCatalogName, parseExactBaseQuantity } from '../utils/catalog/catalogRules.js';
+import { addBusinessDays, isBusinessDate } from '../utils/scheduling/businessTime.js';
 
 const imageSchema = new mongoose.Schema(
   {
@@ -123,6 +124,24 @@ const allergenSchema = new mongoose.Schema(
   { _id: false, strict: 'throw' },
 );
 
+const seasonalAvailabilitySchema = new mongoose.Schema(
+  {
+    startDate: {
+      type: String,
+      required: true,
+      match: /^\d{4}-\d{2}-\d{2}$/u,
+      validate: isBusinessDate,
+    },
+    endDate: {
+      type: String,
+      required: true,
+      match: /^\d{4}-\d{2}-\d{2}$/u,
+      validate: isBusinessDate,
+    },
+  },
+  { _id: false, strict: 'throw' },
+);
+
 allergenSchema.pre('validate', function validateAllergenDeclaration() {
   if (this.status === 'unknown' && this.items.length > 0) {
     this.invalidate('items', 'Unknown allergen declarations cannot list allergen items.');
@@ -189,6 +208,8 @@ const productSchema = new mongoose.Schema(
         tags.length <= CATALOG_LIMITS.merchandisingTagsPerProduct &&
         new Set(tags).size === tags.length,
     },
+    specialItem: { type: Boolean, default: false, required: true },
+    seasonalAvailability: { type: seasonalAvailabilitySchema, default: undefined },
     featured: { type: Boolean, default: false },
     promotionalLabel: {
       type: String,
@@ -298,6 +319,15 @@ productSchema.pre('validate', function validateProductInvariants() {
     }
   };
   validateClosure(this, '');
+  if (this.seasonalAvailability) {
+    const { startDate, endDate } = this.seasonalAvailability;
+    if (startDate > endDate || endDate > addBusinessDays(startDate, 89)) {
+      this.invalidate(
+        'seasonalAvailability',
+        'Seasonal availability must be an inclusive range of 1 to 90 dates.',
+      );
+    }
+  }
   const requiredSlots = {
     breakfast: ['morning'],
     lunch: ['noon'],

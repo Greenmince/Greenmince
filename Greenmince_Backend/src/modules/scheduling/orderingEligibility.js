@@ -458,6 +458,7 @@ export function evaluateOrderingEligibility({
   weekendMealExceptions = [],
   menu,
   selectedSlot,
+  evaluationMode = 'daily',
 }) {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
     throw new TypeError('A trusted valid UTC evaluation instant is required.');
@@ -482,7 +483,10 @@ export function evaluateOrderingEligibility({
   const { configuredSlots = [] } = catalog.value ?? {};
   const mealPeriod = policy === 'regular' ? null : policy;
   const boundaries = getDailyOrderingBoundaries(businessDate);
-  const windowState = orderingWindowState(policy, clock);
+  const weeklyEvaluation = evaluationMode === 'weekly-package';
+  if (!['daily', 'weekly-package'].includes(evaluationMode))
+    throw new TypeError('Unsupported eligibility evaluation mode.');
+  const windowState = weeklyEvaluation ? 'open' : orderingWindowState(policy, clock);
   const window = {
     state: windowState,
     opensAt: boundaries.generalOpensAt,
@@ -498,7 +502,7 @@ export function evaluateOrderingEligibility({
   if (!deliveryDate || !isSafeBusinessDate(deliveryDate)) {
     reasons.push(ORDERING_REASON_CODES.INVALID_DELIVERY_DATE);
     requestedDateValid = false;
-  } else if (deliveryDate !== targetDeliveryDate) {
+  } else if (!weeklyEvaluation && deliveryDate !== targetDeliveryDate) {
     reasons.push(ORDERING_REASON_CODES.DELIVERY_DATE_NOT_NEXT_DAY);
   }
   if (windowState === 'not_open') reasons.push(ORDERING_REASON_CODES.ORDERING_NOT_OPEN);
@@ -515,6 +519,24 @@ export function evaluateOrderingEligibility({
     if (!value.categoryOrderingOpen) reasons.push(ORDERING_REASON_CODES.CATEGORY_ORDERING_CLOSED);
     if (!value.staticProductAvailable) reasons.push(ORDERING_REASON_CODES.PRODUCT_UNAVAILABLE);
     if (!value.staticVariantAvailable) reasons.push(ORDERING_REASON_CODES.VARIANT_UNAVAILABLE);
+  }
+
+  const seasonalAvailability = product?.seasonalAvailability;
+  if (requestedDateValid && seasonalAvailability !== undefined && seasonalAvailability !== null) {
+    if (
+      typeof seasonalAvailability.startDate !== 'string' ||
+      typeof seasonalAvailability.endDate !== 'string' ||
+      !isSafeBusinessDate(seasonalAvailability.startDate) ||
+      !isSafeBusinessDate(seasonalAvailability.endDate) ||
+      seasonalAvailability.startDate > seasonalAvailability.endDate
+    ) {
+      reasons.push(ORDERING_REASON_CODES.ELIGIBILITY_INPUTS_UNRESOLVED);
+    } else if (
+      deliveryDate < seasonalAvailability.startDate ||
+      deliveryDate > seasonalAvailability.endDate
+    ) {
+      reasons.push(ORDERING_REASON_CODES.SEASONAL_UNAVAILABLE);
+    }
   }
 
   const op = ops.value;
@@ -623,8 +645,10 @@ export function evaluateOrderingEligibility({
     candidateSlots = [];
   }
   const morningCutoffRemovesSlot =
-    clock.minuteOfDay >= BREAKFAST_CLOSE_MINUTES && candidateSlots.includes('morning');
-  if (clock.minuteOfDay >= BREAKFAST_CLOSE_MINUTES) {
+    !weeklyEvaluation &&
+    clock.minuteOfDay >= BREAKFAST_CLOSE_MINUTES &&
+    candidateSlots.includes('morning');
+  if (!weeklyEvaluation && clock.minuteOfDay >= BREAKFAST_CLOSE_MINUTES) {
     if (selectedSlot === 'morning' && candidateSlots.includes('morning'))
       reasons.push(ORDERING_REASON_CODES.MORNING_SLOT_UNAVAILABLE);
     candidateSlots = candidateSlots.filter((slot) => slot !== 'morning');
@@ -678,7 +702,11 @@ export function evaluateOrderingEligibility({
           restriction.slot === selectedSlot,
       );
     if (closedSlot) reasons.push(ORDERING_REASON_CODES.DELIVERY_SLOT_CLOSED);
-    else if (selectedSlot === 'morning' && clock.minuteOfDay >= BREAKFAST_CLOSE_MINUTES) {
+    else if (
+      !weeklyEvaluation &&
+      selectedSlot === 'morning' &&
+      clock.minuteOfDay >= BREAKFAST_CLOSE_MINUTES
+    ) {
       reasons.push(ORDERING_REASON_CODES.MORNING_SLOT_UNAVAILABLE);
     } else reasons.push(ORDERING_REASON_CODES.NO_ELIGIBLE_DELIVERY_SLOTS);
   }
@@ -711,6 +739,7 @@ export function evaluateOrderingEligibility({
       ORDERING_REASON_CODES.DELIVERY_DATE_CLOSED,
       ORDERING_REASON_CODES.CUSTOMER_NOT_VISIBLE,
       ORDERING_REASON_CODES.CATALOG_REFERENCE_INELIGIBLE,
+      ORDERING_REASON_CODES.SEASONAL_UNAVAILABLE,
     ].includes(reason),
   );
   const effectiveSlots = globalBlock ? [] : candidateSlots;

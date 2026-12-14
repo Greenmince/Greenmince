@@ -1,9 +1,11 @@
 import mongoose from 'mongoose';
 import Product from '../../models/Product.js';
+import VariantCapacityLimit from '../../models/VariantCapacityLimit.js';
 import Category from '../../models/Category.js';
 import { CATALOG_LIMITS } from '../../constants/catalog.constants.js';
 import { escapeRegex, normalizeCatalogName } from '../../utils/catalog/catalogRules.js';
 import { AppError } from '../../utils/AppError.js';
+import { getNextBusinessDate } from '../../utils/scheduling/businessTime.js';
 
 const missing = () => new AppError('Catalog resource not found.', 404, 'RESOURCE_NOT_FOUND');
 const quantityLimit = {
@@ -346,6 +348,7 @@ function publicVariant(v, product) {
       product.primaryPathOrderable !== false
         ? 'available'
         : 'temporarily_unavailable',
+    limitedOrders: false,
   };
 }
 function publicProduct(p) {
@@ -394,6 +397,8 @@ function publicProduct(p) {
         : 'temporarily_unavailable',
     featured: p.featured ?? false,
     promotionalLabel: p.promotionalLabel ?? '',
+    specialItem: p.specialItem ?? false,
+    seasonalAvailability: p.seasonalAvailability ?? null,
     merchandisingTags: p.merchandisingTags ?? [],
     allergenInformation: p.allergenInformation,
     storageInstructions: p.storageInstructions,
@@ -405,18 +410,57 @@ function publicProduct(p) {
 function pagination(page, limit, totalItems) {
   return { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) };
 }
+function seasonalDateMatch(deliveryDate) {
+  if (!deliveryDate) return [];
+  return [
+    {
+      $match: {
+        $or: [
+          { seasonalAvailability: { $exists: false } },
+          { seasonalAvailability: null },
+          {
+            'seasonalAvailability.startDate': { $lte: deliveryDate },
+            'seasonalAvailability.endDate': { $gte: deliveryDate },
+          },
+        ],
+      },
+    },
+  ];
+}
+async function withCapacityIndicators(products, deliveryDate) {
+  if (!products.length || !deliveryDate) return products;
+  const productIds = products.map((product) => new mongoose.Types.ObjectId(product.id));
+  const limits = await VariantCapacityLimit.find({
+    productId: { $in: productIds },
+    deliveryDate,
+    state: 'enabled',
+  })
+    .select('productId variantId')
+    .lean();
+  const identities = new Set(limits.map((limit) => `${limit.productId}:${limit.variantId}`));
+  return products.map((product) => ({
+    ...product,
+    variants: product.variants.map((variant) => ({
+      ...variant,
+      limitedOrders: identities.has(`${product.id}:${variant.id}`),
+    })),
+  }));
+}
 export function createCatalogPublicService({ schedulingService } = {}) {
   const readConsistently = (work) =>
     schedulingService?.withCoordinatedRead ? schedulingService.withCoordinatedRead(work) : work();
   async function withPublicMealVisibility(stages, now) {
-    if (!schedulingService) return stages;
-    const deliveryDate = schedulingService.getNextDeliveryDate(now);
+    const deliveryDate = schedulingService
+      ? schedulingService.getNextDeliveryDate(now)
+      : getNextBusinessDate(now);
+    if (!schedulingService) return [...stages, ...seasonalDateMatch(deliveryDate)];
     const selectedMealProductIds = await schedulingService.getPublicMealProductIds({
       deliveryDate,
       now,
     });
     return [
       ...stages,
+      ...seasonalDateMatch(deliveryDate),
       {
         $match: {
           $or: [
@@ -530,15 +574,25 @@ export function createCatalogPublicService({ schedulingService } = {}) {
         const scheduledData = schedulingService
           ? await schedulingService.enrichCatalogProducts(data, { now })
           : data;
+        const capacityAwareData = await withCapacityIndicators(
+          scheduledData,
+          schedulingService?.getNextDeliveryDate(now) ?? getNextBusinessDate(now),
+        );
         return {
-          data: scheduledData,
+          data: capacityAwareData,
           pagination: pagination(page, limit, totalItems),
         };
       });
     },
     async getProduct(slug, { now = new Date() } = {}) {
       return readConsistently(async () => {
-        const [product] = await Product.aggregate([...eligibilityStages({ slug }), { $limit: 1 }]);
+        const [product] = await Product.aggregate([
+          ...eligibilityStages({ slug }),
+          ...seasonalDateMatch(
+            schedulingService?.getNextDeliveryDate(now) ?? getNextBusinessDate(now),
+          ),
+          { $limit: 1 },
+        ]);
         if (!product) throw missing();
         if (schedulingService) {
           const visibleMealIds = await schedulingService.getPublicMealProductIds({
@@ -552,20 +606,35 @@ export function createCatalogPublicService({ schedulingService } = {}) {
             throw missing();
         }
         const data = publicProduct(product);
-        return schedulingService
+        const result = schedulingService
           ? (await schedulingService.enrichCatalogProducts([data], { now }))[0]
           : data;
+        return (
+          await withCapacityIndicators(
+            [result],
+            schedulingService?.getNextDeliveryDate(now) ?? getNextBusinessDate(now),
+          )
+        )[0];
       });
     },
-    async getPublicProductById(id) {
+    async getPublicProductById(
+      id,
+      { deliveryDate = getNextBusinessDate(new Date()), capacityDate = deliveryDate } = {},
+    ) {
       if (!mongoose.isValidObjectId(id)) return null;
       const [product] = await Product.aggregate([
         ...eligibilityStages({ _id: new mongoose.Types.ObjectId(id) }),
+        ...seasonalDateMatch(deliveryDate),
         { $limit: 1 },
       ]);
-      return product ? publicProduct(product) : null;
+      return product
+        ? (await withCapacityIndicators([publicProduct(product)], capacityDate))[0]
+        : null;
     },
-    async getPublicProductsByIds(ids) {
+    async getPublicProductsByIds(
+      ids,
+      { deliveryDate = getNextBusinessDate(new Date()), capacityDate = deliveryDate } = {},
+    ) {
       if (!Array.isArray(ids) || ids.length > 90) return [];
       const products = await Product.aggregate([
         ...eligibilityStages({
@@ -573,9 +642,10 @@ export function createCatalogPublicService({ schedulingService } = {}) {
             $in: ids.filter(mongoose.isValidObjectId).map((id) => new mongoose.Types.ObjectId(id)),
           },
         }),
+        ...seasonalDateMatch(deliveryDate),
         { $sort: { displayOrder: 1, _id: 1 } },
       ]);
-      return products.map(publicProduct);
+      return withCapacityIndicators(products.map(publicProduct), capacityDate);
     },
   };
 }
