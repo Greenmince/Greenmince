@@ -40,11 +40,14 @@ import { createCatalogPublicService } from './modules/catalog/catalogPublic.serv
 import { createSchedulingAdminService } from './modules/scheduling/schedulingAdmin.service.js';
 import { createSchedulingPublicService } from './modules/scheduling/schedulingPublic.service.js';
 import { createCustomerAddressesRoutes } from './routes/addresses/customerAddresses.routes.js';
+import { createCustomerAddressesService } from './modules/addresses/customerAddresses.service.js';
 import {
   createAdminDeliveryRoutes,
   createCustomerDeliveryEstimateRoutes,
 } from './routes/delivery/delivery.routes.js';
 import { createDeliveryService } from './modules/delivery/delivery.service.js';
+import { createCustomerCartRoutes } from './routes/cart/customerCart.routes.js';
+import { createCartService } from './modules/cart/cart.service.js';
 
 const defaultConfiguration = validateEnvironment({});
 
@@ -57,7 +60,9 @@ export function createApp({
   httpLogger,
   apiRateLimiter,
   authService,
+  cartService: suppliedCartService,
   deliveryService,
+  addressService,
   distanceProvider,
 } = {}) {
   const app = express();
@@ -117,9 +122,19 @@ export function createApp({
     schedulingService: schedulingDataService,
     catalogService: catalogDataService,
   });
-  const capacityLimitsService = createCapacityLimitsService();
+  const customerAddressesService = addressService ?? createCustomerAddressesService();
   const deliveryDataService =
     deliveryService ?? createDeliveryService({ ...(distanceProvider ? { distanceProvider } : {}) });
+  const cartService =
+    suppliedCartService ??
+    createCartService({
+      schedulingService: publicSchedulingService,
+      weeklyPackagesService,
+      comboOffersService,
+      addressesService: customerAddressesService,
+      deliveryService: deliveryDataService,
+    });
+  const capacityLimitsService = createCapacityLimitsService();
   app.use(
     '/api/v1/catalog',
     createPublicCatalogRoutes({
@@ -159,7 +174,11 @@ export function createApp({
       createAdminDeliveryRoutes({ configuration, service: deliveryDataService }),
     );
     app.use('/api/v1', createProfileRoutes({ configuration, service: authService }));
-    app.use('/api/v1', createCustomerAddressesRoutes({ configuration }));
+    app.use(
+      '/api/v1',
+      createCustomerAddressesRoutes({ configuration, service: customerAddressesService }),
+    );
+    app.use('/api/v1', createCustomerCartRoutes({ configuration, service: cartService }));
     app.use(
       '/api/v1',
       createCustomerDeliveryEstimateRoutes({ configuration, service: deliveryDataService }),

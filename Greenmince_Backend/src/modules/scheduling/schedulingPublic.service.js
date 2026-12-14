@@ -11,6 +11,9 @@ import {
   getDeliverySlotBoundaries,
   getNextBusinessDate,
 } from '../../utils/scheduling/businessTime.js';
+import { createProductCommercialRevisions } from '../../utils/catalog/commercialSnapshot.js';
+import Product from '../../models/Product.js';
+import Ingredient from '../../models/Ingredient.js';
 import { AppError } from '../../utils/AppError.js';
 
 const invalidDate = () =>
@@ -306,6 +309,19 @@ export function createSchedulingPublicService({
           now,
         });
         if (!availability || availability.catalog.customerVisible !== true) throw unavailable();
+        const source = await Product.findById(productId)
+          .select('name dietaryClassification allergenInformation variants')
+          .lean();
+        const sourceVariant = source?.variants.find((item) => item.id === variantId);
+        const ingredientIds = sourceVariant?.composition.map((item) => item.ingredientId) ?? [];
+        const ingredients = await Ingredient.find({
+          _id: { $in: ingredientIds },
+          status: 'active',
+          archivedAt: null,
+        })
+          .select('name')
+          .sort({ _id: 1 })
+          .lean();
         return {
           product: { id: product.id, slug: product.slug, name: product.name },
           variant,
@@ -316,6 +332,22 @@ export function createSchedulingPublicService({
           deliverySlotWindows: availability.deliverySlotWindows,
           selectedSlot: availability.selectedSlot,
           selectedSlotEligible: availability.selectedSlotEligible,
+          commercialRevision: createProductCommercialRevisions({
+            productId: product.id,
+            productName: source?.name,
+            dietaryClassification: source?.dietaryClassification,
+            allergenInformation: source?.allergenInformation,
+            variantId: variant.id,
+            variantName: variant.name,
+            quantity: variant.quantity,
+            pricePaise: variant.pricePaise,
+            composition:
+              sourceVariant?.composition.map((item) => ({
+                ingredientId: String(item.ingredientId),
+                quantityBaseUnits: item.quantityBaseUnits,
+              })) ?? [],
+            ingredients: ingredients.map((item) => item.name),
+          }).revision,
           eligible: availability.eligible,
           reasonCode: availability.reasonCode,
           reasonCodes: availability.reasonCodes,
@@ -327,6 +359,18 @@ export function createSchedulingPublicService({
           capacityReserved: false,
         };
       });
+    },
+
+    async getAvailabilityBatch({ selections, deliveryDate: requestedDate }) {
+      const now = clock();
+      const deliveryDate = resolveDate(requestedDate, now);
+      if (!Array.isArray(selections) || selections.length > 100)
+        throw new AppError(
+          'Availability batch exceeds the supported size.',
+          400,
+          'INVALID_AVAILABILITY_BATCH',
+        );
+      return coordinatedRead(() => evaluateSelections(selections, { deliveryDate, now }));
     },
 
     async enrichCatalogProducts(products, { now }) {
