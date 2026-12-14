@@ -4,6 +4,20 @@
 
 **Business timezone:** `Asia/Kolkata` for all order-window, delivery-date, cutoff, and customer availability decisions. Server time is authoritative.
 
+## Step 24 owner-approved address and delivery decisions (supersedes earlier assumptions)
+
+Homepage, catalog, scheduling and promotional browsing remain public and do not require a location. Initial delivery-location selection is optional; choosing a location requires customer authentication. Customers need not save an address to browse. Future checkout requires an explicitly selected saved address with complete manual details and customer-confirmed map coordinates. Anonymous location selection is not part of the approved journey.
+
+Customers may save at most five Indian addresses, with exactly one default when any exist. The first address is default; deleting the default deterministically selects the oldest remaining address. Address choice and serviceability are separate. No address is considered serviceable merely because it was saved.
+
+Delivery coverage, hub coordinates, supported PIN codes, maximum distance, availability and distance-based pricing are dynamic administrator configuration implemented in Step 24.2.1. No production values are configured or approved. Earlier fixed five-kilometre free and ten-kilometre maximum assumptions, hardcoded prices and straight-line distance as authoritative commercial distance are superseded. Future authoritative distance uses Google Maps road distance through a provider-independent backend boundary. Live Google Maps integration is deferred until frontend development; no provider outage may be treated as free or serviceable.
+
+Delivery charges apply per physical fulfillment group (delivery date, slot and selected address). Weekly packages use one address across five delivery groups. Accepted purchases retain immutable address and commercial snapshots. Address edits/deletion, hub or pricing changes must not silently alter accepted purchases; future cart selections require revalidation and explicit customer reconfirmation where affected.
+
+## Step 24.2.1 backend delivery foundation status
+
+The backend now supports one administrator-configured delivery hub, enabled PIN-code policy, maximum road-distance policy and inclusive upper-bound pricing slabs. No production hub/PIN/distance/fee values are configured by this implementation. Administrator preview accepts explicitly hypothetical distances only; customer estimates obtain distance only through the server-side provider boundary. Until an authoritative provider is configured, customer estimates fail closed as verification unavailable. Customer estimates are advisory and do not reserve capacity or guarantee purchase acceptance. Live Google Maps/Routes, checkout, accepted delivery charges, order snapshots and fulfillment remain unimplemented.
+
 ## 1. Product and category scope
 
 The catalog is administrator-managed and extensible. The offerings below are initial examples and default selling quantities, not schema enums or a closed product list. Administrators must be able to create categories, products, variants, and selling quantities without source-code changes.
