@@ -5,6 +5,7 @@ import { createApp } from '../../../src/app.js';
 import Category from '../../../src/models/Category.js';
 import Ingredient from '../../../src/models/Ingredient.js';
 import Product from '../../../src/models/Product.js';
+import CatalogHierarchyFence from '../../../src/models/CatalogHierarchyFence.js';
 import AuditLog from '../../../src/models/AuditLog.js';
 import User from '../../../src/models/User.js';
 import AuthSession from '../../../src/models/auth/AuthSession.js';
@@ -31,7 +32,15 @@ assertRequiredAuthDatabase();
 const suite = enabled ? describe : describe.skip;
 const configuration = createEnabledAuthConfiguration();
 const origin = 'http://localhost:3000';
-const testModels = [Category, Ingredient, Product, AuditLog, User, AuthSession];
+const testModels = [
+  Category,
+  Ingredient,
+  Product,
+  CatalogHierarchyFence,
+  AuditLog,
+  User,
+  AuthSession,
+];
 
 function testApp(appConfiguration = configuration) {
   return createApp({
@@ -104,6 +113,7 @@ function productDocument({
     slug: `test-${new mongoose.Types.ObjectId()}`,
     categoryId: category._id,
     type: 'meal',
+    dietaryClassification: 'unknown',
     status,
     createdBy: actor._id,
     updatedBy: actor._id,
@@ -133,6 +143,280 @@ suite('administrator catalog masters on isolated replica set', () => {
     await disconnectTestDatabase();
   });
 
+  it('enforces a two-level category tree and serializes competing hierarchy edits', async () => {
+    const principal = await makePrincipal();
+    const agent = request.agent(testApp());
+    const rootResponse = await asAdmin(agent, principal, 'post', '/api/v1/admin/categories').send({
+      name: 'Meals',
+      presentationStyle: 'regular',
+      featured: true,
+    });
+    expect(rootResponse.status).toBe(201);
+    const root = rootResponse.body.data;
+    const activatedRoot = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/categories/${root.id}/status`,
+      { version: 0 },
+    ).send({ status: 'active' });
+    expect(activatedRoot.status).toBe(200);
+
+    const childResponse = await asAdmin(agent, principal, 'post', '/api/v1/admin/categories').send({
+      name: 'Breakfast',
+      parentId: root.id,
+      presentationStyle: 'kids',
+    });
+    expect(childResponse.status).toBe(201);
+    const child = childResponse.body.data;
+    expect(child.parentId).toBe(root.id);
+    const activatedChild = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/categories/${child.id}/status`,
+      { version: 0 },
+    ).send({ status: 'active' });
+    expect(activatedChild.status).toBe(200);
+
+    const tooDeep = await asAdmin(agent, principal, 'post', '/api/v1/admin/categories').send({
+      name: 'Early Breakfast',
+      parentId: child.id,
+    });
+    expect(tooDeep.status).toBe(409);
+    const selfParent = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/categories/${child.id}`,
+      { version: 1 },
+    ).send({ parentId: child.id });
+    expect(selfParent.status).toBe(409);
+    const activeChildBlocksParentDeactivation = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/categories/${root.id}/status`,
+      { version: 1 },
+    ).send({ status: 'inactive' });
+    expect(activeChildBlocksParentDeactivation.status).toBe(409);
+
+    const otherRootResponse = await asAdmin(
+      agent,
+      principal,
+      'post',
+      '/api/v1/admin/categories',
+    ).send({
+      name: 'Other root',
+    });
+    const otherRoot = otherRootResponse.body.data;
+    const race = await Promise.all([
+      asAdmin(agent, principal, 'patch', `/api/v1/admin/categories/${root.id}`, {
+        version: 1,
+      }).send({ parentId: otherRoot.id }),
+      asAdmin(agent, principal, 'patch', `/api/v1/admin/categories/${otherRoot.id}`, {
+        version: 0,
+      }).send({ parentId: root.id }),
+    ]);
+    expect(race.every((response) => response.status === 200)).toBe(false);
+    const categories = await Category.find({ archivedAt: null }).lean();
+    const parentById = new Map(
+      categories.map((category) => [
+        String(category._id),
+        category.parentId && String(category.parentId),
+      ]),
+    );
+    for (const category of categories) {
+      let current = String(category._id);
+      const seen = new Set();
+      let depth = 0;
+      while (current) {
+        expect(seen.has(current)).toBe(false);
+        seen.add(current);
+        depth += 1;
+        expect(depth).toBeLessThanOrEqual(2);
+        current = parentById.get(current);
+      }
+    }
+  });
+
+  it('supports additive product policy, placements, lifecycle-independent closure, safe visibility and audit', async () => {
+    const principal = await makePrincipal();
+    const agent = request.agent(testApp());
+    async function createActiveCategory(name) {
+      const created = await asAdmin(agent, principal, 'post', '/api/v1/admin/categories').send({
+        name,
+      });
+      expect(created.status).toBe(201);
+      const activated = await asAdmin(
+        agent,
+        principal,
+        'patch',
+        `/api/v1/admin/categories/${created.body.data.id}/status`,
+        { version: 0 },
+      ).send({ status: 'active' });
+      expect(activated.status).toBe(200);
+      return activated.body.data;
+    }
+    const primaryRoot = await createActiveCategory('Prepared foods');
+    const primaryChildResponse = await asAdmin(
+      agent,
+      principal,
+      'post',
+      '/api/v1/admin/categories',
+    ).send({ name: 'Ready salads', parentId: primaryRoot.id });
+    expect(primaryChildResponse.status).toBe(201);
+    const primaryChild = primaryChildResponse.body.data;
+    await asAdmin(agent, principal, 'patch', `/api/v1/admin/categories/${primaryChild.id}/status`, {
+      version: 0,
+    }).send({ status: 'active' });
+    const promotion = await createActiveCategory('Kids Zone');
+    const ingredientResponse = await asAdmin(
+      agent,
+      principal,
+      'post',
+      '/api/v1/admin/ingredients',
+    ).send({ name: 'Lettuce', dimension: 'mass' });
+    const ingredient = ingredientResponse.body.data;
+    await asAdmin(agent, principal, 'patch', `/api/v1/admin/ingredients/${ingredient.id}/status`, {
+      version: 0,
+    }).send({ status: 'active' });
+
+    const created = await asAdmin(agent, principal, 'post', '/api/v1/admin/products').send({
+      name: 'Kids salad',
+      categoryId: primaryChild.id,
+      promotionalCategoryIds: [promotion.id],
+      type: 'ready_to_eat',
+      dietaryClassification: 'egg',
+      orderingPolicy: 'regular',
+      allowedDeliverySlots: ['noon', 'evening'],
+      featured: true,
+      merchandisingTags: ['kids', 'seasonal'],
+      images: [{ assetId: 'catalog/kids-salad', altText: 'Kids salad', format: 'webp' }],
+      variants: [
+        {
+          name: '150 g',
+          amount: '150',
+          unit: 'g',
+          pricePaise: 15000,
+          composition: [{ ingredientId: ingredient.id, amount: '100', unit: 'g' }],
+        },
+      ],
+    });
+    expect(created.status).toBe(201);
+    const productId = created.body.data.id;
+    const variantId = created.body.data.variants[0].id;
+    expect(created.body.data).toMatchObject({
+      orderingPolicy: 'regular',
+      allowedDeliverySlots: ['noon', 'evening'],
+      dietaryClassification: 'egg',
+      promotionalCategoryIds: [promotion.id],
+      featured: true,
+    });
+    const variantActivated = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/products/${productId}/variants/${variantId}/status`,
+      { version: 0 },
+    ).send({ status: 'active' });
+    expect(variantActivated.status).toBe(200);
+    const productActivated = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/products/${productId}/status`,
+      { version: 1 },
+    ).send({ status: 'active' });
+    expect(productActivated.status).toBe(200);
+
+    const promoClosure = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/categories/${promotion.id}`,
+      { version: 1 },
+    ).send({ orderAcceptanceEnabled: false, orderClosureReason: 'Staffing limit' });
+    expect(promoClosure.status).toBe(200);
+    const publicViaPromo = await request(testApp()).get(
+      `/api/v1/catalog/products?category=${promotion.slug}`,
+    );
+    expect(publicViaPromo.status).toBe(200);
+    expect(publicViaPromo.body.data).toHaveLength(1);
+    expect(publicViaPromo.body.data[0]).toMatchObject({
+      category: { id: primaryChild.id },
+      primaryCategory: { id: primaryChild.id },
+      catalogAvailability: 'available',
+    });
+    expect(publicViaPromo.body.data[0].promotionalCategories[0].catalogAvailability).toBe(
+      'temporarily_unavailable',
+    );
+    expect(JSON.stringify(publicViaPromo.body)).not.toContain('Staffing limit');
+
+    const primaryClosure = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/categories/${primaryRoot.id}`,
+      { version: 1 },
+    ).send({
+      customerVisible: false,
+      orderAcceptanceEnabled: false,
+      orderClosureReason: 'Kitchen maintenance',
+    });
+    expect(primaryClosure.status).toBe(200);
+    const stillVisibleViaPromo = await request(testApp()).get(
+      `/api/v1/catalog/products/${created.body.data.slug}`,
+    );
+    expect(stillVisibleViaPromo.status).toBe(200);
+    expect(stillVisibleViaPromo.body.data.primaryCategory).toBeNull();
+    expect(stillVisibleViaPromo.body.data).toMatchObject({
+      category: { id: promotion.id },
+      catalogAvailability: 'temporarily_unavailable',
+    });
+    expect(JSON.stringify(stillVisibleViaPromo.body)).not.toContain('Kitchen maintenance');
+    expect(await AuditLog.countDocuments({ eventName: 'catalog.category.ordering_updated' })).toBe(
+      2,
+    );
+
+    const badPolicy = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/products/${productId}`,
+      { version: 2 },
+    ).send({ orderingPolicy: 'breakfast', allowedDeliverySlots: ['noon'] });
+    expect(badPolicy.status).toBe(400);
+    const cannotActivateUnclassified = await asAdmin(
+      agent,
+      principal,
+      'post',
+      '/api/v1/admin/products',
+    ).send({
+      name: 'Unclassified draft',
+      categoryId: primaryChild.id,
+      type: 'prepared_ingredient',
+      variants: [
+        {
+          name: 'Pack',
+          amount: '250',
+          unit: 'g',
+          pricePaise: 1000,
+          composition: [{ ingredientId: ingredient.id, amount: '100', unit: 'g' }],
+        },
+      ],
+    });
+    const unknownActivation = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/products/${cannotActivateUnclassified.body.data.id}/status`,
+      { version: 0 },
+    ).send({ status: 'active' });
+    expect(unknownActivation.status).toBe(409);
+    expect(unknownActivation.body.code).toBe('DIETARY_CLASSIFICATION_REQUIRED');
+  });
+
   it('implements all category endpoints with inactive creation, versions, filtering and soft archive', async () => {
     const principal = await makePrincipal();
     const app = testApp();
@@ -153,7 +437,19 @@ suite('administrator catalog masters on isolated replica set', () => {
       result: 'success',
       metadata: {
         context: 'admin',
-        changedFields: ['name', 'description', 'displayOrder', 'status'],
+        changedFields: [
+          'name',
+          'parentId',
+          'description',
+          'image',
+          'displayOrder',
+          'presentationStyle',
+          'featured',
+          'promotionalLabel',
+          'customerVisible',
+          'orderAcceptanceEnabled',
+          'status',
+        ],
       },
     });
     const id = created.body.data.id;
@@ -770,7 +1066,8 @@ suite('administrator catalog masters on isolated replica set', () => {
     const created = await asAdmin(agent, principal, 'post', '/api/v1/admin/products').send({
       name: 'Rice bowl',
       categoryId: category.id,
-      type: 'meal',
+      type: 'prepared_ingredient',
+      dietaryClassification: 'vegetarian',
       allergenInformation: { status: 'unknown', items: [] },
       variants: [
         {
@@ -783,7 +1080,11 @@ suite('administrator catalog masters on isolated replica set', () => {
       ],
     });
     expect(created.status).toBe(201);
-    expect(created.body.data).toMatchObject({ status: 'inactive', version: 0, type: 'meal' });
+    expect(created.body.data).toMatchObject({
+      status: 'inactive',
+      version: 0,
+      type: 'prepared_ingredient',
+    });
     expect(created.body.data.variants[0]).toMatchObject({
       status: 'inactive',
       quantity: { amount: '1', unit: 'serving' },
@@ -798,7 +1099,7 @@ suite('administrator catalog masters on isolated replica set', () => {
       {
         name: ' RICE bowl ',
         categoryId: category.id,
-        type: 'meal',
+        type: 'prepared_ingredient',
       },
     );
     expect(duplicateProduct.status).toBe(409);
@@ -838,7 +1139,7 @@ suite('administrator catalog masters on isolated replica set', () => {
     expect(publicProduct).toMatchObject({
       id: productId,
       category: { id: category.id },
-      type: 'meal',
+      type: 'prepared_ingredient',
     });
     expect(publicProduct.variants[0]).toMatchObject({ id: variantId, pricePaise: 12500 });
     expect(JSON.stringify(publicProduct)).not.toMatch(
@@ -850,7 +1151,7 @@ suite('administrator catalog masters on isolated replica set', () => {
       agent,
       principal,
       'get',
-      '/api/v1/admin/products?type=meal&search=Rice',
+      '/api/v1/admin/products?type=prepared_ingredient&search=Rice',
     );
     expect(adminList.status).toBe(200);
     expect(adminList.body.pagination.totalItems).toBe(1);
@@ -1039,8 +1340,8 @@ suite('administrator catalog masters on isolated replica set', () => {
       'patch',
       `/api/v1/admin/products/${productId}`,
       { version: 7 },
-    ).send({ type: 'prepared_ingredient' });
-    expect(changedType.body.data.type).toBe('prepared_ingredient');
+    ).send({ type: 'ingredient_kit' });
+    expect(changedType.body.data.type).toBe('ingredient_kit');
     const deactivatedVariant = await asAdmin(
       agent,
       principal,
@@ -1220,6 +1521,7 @@ suite('administrator catalog masters on isolated replica set', () => {
       name: 'Activation race meal',
       categoryId: String(category._id),
       type: 'meal',
+      dietaryClassification: 'non_vegetarian',
       variants: [
         {
           name: 'Serving',
@@ -1302,6 +1604,7 @@ suite('administrator catalog masters on isolated replica set', () => {
       name: 'Variant race meal',
       categoryId: String(category._id),
       type: 'meal',
+      dietaryClassification: 'egg',
       variants: ingredients.map((ingredient, index) => ({
         name: `Serving ${index + 1}`,
         amount: '1',
@@ -1539,6 +1842,7 @@ suite('administrator catalog masters on isolated replica set', () => {
       name: 'Beans plate',
       categoryId: String(category._id),
       type: 'meal',
+      dietaryClassification: 'vegetarian',
       variants: [
         {
           name: 'One serving',

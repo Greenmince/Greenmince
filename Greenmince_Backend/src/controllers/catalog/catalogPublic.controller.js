@@ -1,6 +1,15 @@
 import { sendSuccess } from '../../utils/successResponse.js';
+
+function noStore(request, response, next) {
+  response.set('Cache-Control', 'no-store');
+  response.set('Pragma', 'no-cache');
+  delete request.headers['if-none-match'];
+  next();
+}
+
 export function createCatalogPublicController({ service }) {
   return {
+    noStore,
     listCategories: async (_req, res) =>
       sendSuccess(res, { message: 'Categories retrieved', data: await service.listCategories() }),
     listProducts: async (req, res) => {

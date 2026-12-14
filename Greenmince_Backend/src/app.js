@@ -19,6 +19,11 @@ import {
 } from './routes/auth/auth.routes.js';
 import { createAdminCatalogRoutes } from './routes/catalog/adminCatalog.routes.js';
 import { createPublicCatalogRoutes } from './routes/catalog/publicCatalog.routes.js';
+import { createAdminSchedulingRoutes } from './routes/scheduling/adminScheduling.routes.js';
+import { createPublicSchedulingRoutes } from './routes/scheduling/publicScheduling.routes.js';
+import { createCatalogPublicService } from './modules/catalog/catalogPublic.service.js';
+import { createSchedulingAdminService } from './modules/scheduling/schedulingAdmin.service.js';
+import { createSchedulingPublicService } from './modules/scheduling/schedulingPublic.service.js';
 
 const defaultConfiguration = validateEnvironment({});
 
@@ -71,11 +76,24 @@ export function createApp({
 
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
-  app.use('/api/v1/catalog', createPublicCatalogRoutes());
+  const catalogDataService = createCatalogPublicService();
+  const schedulingDataService = createSchedulingAdminService();
+  const publicSchedulingService = createSchedulingPublicService({
+    schedulingService: schedulingDataService,
+    catalogService: catalogDataService,
+  });
+  app.use(
+    '/api/v1/catalog',
+    createPublicCatalogRoutes({
+      service: createCatalogPublicService({ schedulingService: publicSchedulingService }),
+    }),
+  );
+  app.use('/api/v1/scheduling', createPublicSchedulingRoutes({ service: publicSchedulingService }));
   if (configuration.AUTH_ENABLED && configuration.auth?.enabled) {
     app.use('/api/v1/auth', createAuthRoutes({ configuration, service: authService }));
     app.use('/api/v1/admin/auth', createAdminAuthRoutes({ configuration, service: authService }));
     app.use('/api/v1/admin', createAdminCatalogRoutes({ configuration }));
+    app.use('/api/v1/admin/scheduling', createAdminSchedulingRoutes({ configuration }));
     app.use('/api/v1', createProfileRoutes({ configuration, service: authService }));
   }
   app.use(notFound);

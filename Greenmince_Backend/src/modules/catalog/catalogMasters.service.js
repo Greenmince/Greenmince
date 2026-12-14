@@ -11,6 +11,10 @@ import {
 } from '../../utils/catalog/catalogRules.js';
 import { AppError } from '../../utils/AppError.js';
 import { withCatalogTransaction } from '../../utils/catalog/catalogTransactions.js';
+import {
+  fenceCategoryHierarchy,
+  fenceCategoryReference,
+} from '../../utils/catalog/catalogReferences.js';
 
 const retentionMs = 365 * 24 * 60 * 60 * 1000;
 const notFound = () => new AppError('Catalog resource not found.', 404, 'RESOURCE_NOT_FOUND');
@@ -67,8 +71,15 @@ function categoryProjection(document) {
     name: value.name,
     normalizedName: value.normalizedName,
     slug: value.slug,
+    parentId: value.parentId ? String(value.parentId) : null,
     description: value.description,
     image: value.image ?? null,
+    presentationStyle: value.presentationStyle ?? 'regular',
+    featured: value.featured ?? false,
+    promotionalLabel: value.promotionalLabel ?? '',
+    customerVisible: value.customerVisible ?? true,
+    orderAcceptanceEnabled: value.orderAcceptanceEnabled ?? true,
+    orderClosureReason: value.orderClosureReason ?? null,
     displayOrder: value.displayOrder,
     status: value.status,
     archivedAt: value.archivedAt,
@@ -103,6 +114,9 @@ function makeListFilter(query) {
   const filter = {};
   if (!query.includeArchived) filter.archivedAt = null;
   if (query.status) filter.status = query.status;
+  if (query.parentId) filter.parentId = query.parentId;
+  if (query.presentationStyle) filter.presentationStyle = query.presentationStyle;
+  if (query.featured !== undefined) filter.featured = query.featured;
   if (query.search)
     filter.normalizedName = new RegExp(`^${escapeRegex(normalizeCatalogName(query.search))}`, 'u');
   return filter;
@@ -133,6 +147,92 @@ async function getIngredient(id, session) {
   return value;
 }
 
+function assertValidCategoryTree(categories) {
+  const byId = new Map(categories.map((category) => [String(category._id), category]));
+  for (const category of categories) {
+    const visited = new Set([String(category._id)]);
+    let parentId = category.parentId ? String(category.parentId) : null;
+    let depth = 1;
+    while (parentId) {
+      if (visited.has(parentId)) {
+        throw inUse('Category hierarchy cannot contain a cycle.', 'CATEGORY_HIERARCHY_INVALID');
+      }
+      visited.add(parentId);
+      const parent = byId.get(parentId);
+      if (!parent || parent.archivedAt) {
+        throw inUse('Category parent is missing or archived.', 'CATEGORY_PARENT_INVALID');
+      }
+      depth += 1;
+      if (depth > CATALOG_LIMITS.categoryHierarchyDepth) {
+        throw inUse('Category hierarchy supports at most two levels.', 'CATEGORY_DEPTH_EXCEEDED');
+      }
+      parentId = parent.parentId ? String(parent.parentId) : null;
+    }
+  }
+}
+
+async function assertCategoryTreeMutation({ id, candidate, session }) {
+  const categories = await Category.find({}).session(session).lean();
+  const next = categories.filter((category) => String(category._id) !== String(id));
+  next.push(candidate);
+  assertValidCategoryTree(next);
+  return next;
+}
+
+async function categorySubtreeIds(categoryId, session) {
+  const all = await Category.find({}).select('_id parentId').session(session).lean();
+  const descendants = new Set([String(categoryId)]);
+  let frontier = [String(categoryId)];
+  while (frontier.length) {
+    const children = all.filter((category) => frontier.includes(String(category.parentId)));
+    frontier = children.map((category) => String(category._id));
+    frontier.forEach((id) => descendants.add(id));
+  }
+  return [...descendants];
+}
+
+async function assertActiveCategoryPath(categoryId, session) {
+  const tree = await Category.find({}).session(session).lean();
+  const byId = new Map(tree.map((category) => [String(category._id), category]));
+  const path = [];
+  let cursorId = String(categoryId);
+  while (cursorId) {
+    const category = byId.get(cursorId);
+    if (!category || category.archivedAt || category.status !== CATALOG_STATUS.ACTIVE) {
+      throw inUse(
+        'Active categories require an active, non-archived parent path.',
+        'CATEGORY_PARENT_INACTIVE',
+      );
+    }
+    path.push(category);
+    cursorId = category.parentId ? String(category.parentId) : null;
+  }
+  if (path.length > CATALOG_LIMITS.categoryHierarchyDepth) {
+    throw inUse('Category hierarchy supports at most two levels.', 'CATEGORY_DEPTH_EXCEEDED');
+  }
+  return path;
+}
+
+function assertActivePathInTree(categories, categoryId) {
+  const byId = new Map(categories.map((category) => [String(category._id), category]));
+  let cursorId = String(categoryId);
+  let depth = 0;
+  while (cursorId) {
+    const category = byId.get(cursorId);
+    if (!category || category.archivedAt || category.status !== CATALOG_STATUS.ACTIVE) {
+      throw inUse(
+        'Active categories require an active, non-archived parent path.',
+        'CATEGORY_PARENT_INACTIVE',
+      );
+    }
+    depth += 1;
+    if (depth > CATALOG_LIMITS.categoryHierarchyDepth) {
+      throw inUse('Category hierarchy supports at most two levels.', 'CATEGORY_DEPTH_EXCEEDED');
+    }
+    cursorId = category.parentId ? String(category.parentId) : null;
+  }
+}
+
 function assertMutable(resource, expectedVersion) {
   if (resource.archivedAt)
     throw inUse('Archived catalog resources cannot be edited.', 'RESOURCE_ARCHIVED');
@@ -147,16 +247,24 @@ async function updateCategory({
   changes,
   eventName,
   changedFields,
-  referenceFence = false,
 }) {
   return withCatalogTransaction(async (session) => {
+    await fenceCategoryHierarchy(session);
     const current = await getCategory(id, session);
     assertMutable(current, expectedVersion);
+    const parentChanged = Object.hasOwn(changes, 'parentId');
+    if (parentChanged) {
+      if (changes.parentId) await fenceCategoryReference(changes.parentId, session);
+      const candidate = { ...current.toObject(), ...changes };
+      const tree = await assertCategoryTreeMutation({ id, candidate, session });
+      assertValidCategoryTree(tree);
+      if (candidate.status === CATALOG_STATUS.ACTIVE) assertActivePathInTree(tree, id);
+    }
     const update = await Category.findOneAndUpdate(
       { _id: id, __v: expectedVersion, archivedAt: null, referenceFence: current.referenceFence },
       {
         $set: { ...changes, updatedBy: actorId },
-        $inc: { __v: 1, ...(referenceFence ? { referenceFence: 1 } : {}) },
+        $inc: { __v: 1, referenceFence: 1 },
       },
       { returnDocument: 'after', runValidators: true, session, context: 'query' },
     );
@@ -221,6 +329,21 @@ export function createCatalogMastersService() {
         try {
           return await withCatalogTransaction(async (session) => {
             const slug = await reserveSlug(Category, input.name, session);
+            await fenceCategoryHierarchy(session);
+            if (input.parentId) {
+              await fenceCategoryReference(input.parentId, session);
+              const parent = await Category.findOne({ _id: input.parentId, archivedAt: null })
+                .session(session)
+                .lean();
+              if (!parent)
+                throw inUse('Category parent is missing or archived.', 'CATEGORY_PARENT_INVALID');
+              if (parent.parentId) {
+                throw inUse(
+                  'A child category must be placed directly under a root category.',
+                  'CATEGORY_DEPTH_EXCEEDED',
+                );
+              }
+            }
             const [category] = await Category.create(
               [
                 {
@@ -242,7 +365,19 @@ export function createCatalogMastersService() {
                 targetType: 'category',
                 targetId: category._id,
                 eventName: 'catalog.category.created',
-                changedFields: ['name', 'description', 'displayOrder', 'status'],
+                changedFields: [
+                  'name',
+                  'parentId',
+                  'description',
+                  'image',
+                  'displayOrder',
+                  'presentationStyle',
+                  'featured',
+                  'promotionalLabel',
+                  'customerVisible',
+                  'orderAcceptanceEnabled',
+                  'status',
+                ],
               }),
             );
             return categoryProjection(category);
@@ -285,6 +420,12 @@ export function createCatalogMastersService() {
     async updateCategory({ id, expectedVersion, input, request }) {
       const changes = { ...input };
       if (changes.name) changes.normalizedName = normalizeCatalogName(changes.name);
+      if (
+        changes.orderAcceptanceEnabled === true &&
+        !Object.hasOwn(changes, 'orderClosureReason')
+      ) {
+        changes.orderClosureReason = '';
+      }
       try {
         return await updateCategory({
           id,
@@ -292,7 +433,10 @@ export function createCatalogMastersService() {
           actorId: administratorId(request),
           request,
           changes,
-          eventName: 'catalog.category.updated',
+          eventName:
+            input.orderAcceptanceEnabled !== undefined
+              ? 'catalog.category.ordering_updated'
+              : 'catalog.category.updated',
           changedFields: Object.keys(input),
         });
       } catch (error) {
@@ -304,12 +448,27 @@ export function createCatalogMastersService() {
     async setCategoryStatus({ id, expectedVersion, status, request }) {
       const actorId = administratorId(request);
       return withCatalogTransaction(async (session) => {
+        await fenceCategoryHierarchy(session);
         const current = await getCategory(id, session);
         assertMutable(current, expectedVersion);
+        const subtreeIds = await categorySubtreeIds(id, session);
         if (current.status === status) return categoryProjection(current);
+        if (status === CATALOG_STATUS.ACTIVE && current.parentId) {
+          await assertActiveCategoryPath(current.parentId, session);
+        }
         if (status === CATALOG_STATUS.INACTIVE) {
+          const activeChild = await Category.exists({
+            parentId: id,
+            status: CATALOG_STATUS.ACTIVE,
+            archivedAt: null,
+          }).session(session);
+          if (activeChild)
+            throw inUse(
+              'Deactivate child categories before their parent.',
+              'CATEGORY_HAS_ACTIVE_CHILDREN',
+            );
           const referenced = await Product.exists({
-            categoryId: id,
+            categoryId: { $in: subtreeIds },
             status: CATALOG_STATUS.ACTIVE,
             archivedAt: null,
           }).session(session);
@@ -348,11 +507,16 @@ export function createCatalogMastersService() {
     async archiveCategory({ id, expectedVersion, request }) {
       const actorId = administratorId(request);
       return withCatalogTransaction(async (session) => {
+        await fenceCategoryHierarchy(session);
         const current = await getCategory(id, session);
         assertMutable(current, expectedVersion);
-        const referenced = await Product.exists({ categoryId: id, archivedAt: null }).session(
-          session,
-        );
+        const child = await Category.exists({ parentId: id, archivedAt: null }).session(session);
+        if (child)
+          throw inUse('Reparent or archive child categories first.', 'CATEGORY_HAS_CHILDREN');
+        const referenced = await Product.exists({
+          archivedAt: null,
+          $or: [{ categoryId: id }, { promotionalCategoryIds: id }],
+        }).session(session);
         if (referenced)
           throw inUse('Category is referenced by a non-archived product.', 'CATEGORY_IN_USE');
         const now = new Date();

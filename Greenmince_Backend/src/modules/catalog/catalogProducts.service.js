@@ -27,6 +27,26 @@ const conflict = () =>
   new AppError('Catalog resource changed; reload and retry.', 409, 'CATALOG_CONFLICT');
 const duplicate = () =>
   new AppError('A product with that name or slug already exists.', 409, 'DUPLICATE_RESOURCE');
+function assertOrderingPolicy(product) {
+  const requiredSlot = {
+    breakfast: 'morning',
+    lunch: 'noon',
+    dinner: 'evening',
+  }[product.orderingPolicy];
+  const slots = product.allowedDeliverySlots ?? [];
+  if (!slots.length || (requiredSlot && (slots.length !== 1 || slots[0] !== requiredSlot))) {
+    throw bad(
+      'Selected ordering policy requires a compatible nonempty delivery-slot set.',
+      'ORDERING_POLICY_SLOT_MISMATCH',
+    );
+  }
+  if (
+    new Set(slots).size !== slots.length ||
+    slots.some((slot) => !['morning', 'noon', 'evening'].includes(slot))
+  ) {
+    throw bad('Delivery slots must be unique supported values.', 'INVALID_DELIVERY_SLOTS');
+  }
+}
 const retentionMs = 365 * 86400000;
 const oid = (id) => new mongoose.Types.ObjectId(id);
 const actor = (request) => request.auth.user._id;
@@ -40,6 +60,8 @@ const safeProduct = (doc, admin = true) => {
     pricePaise: v.pricePaise,
     status: v.status,
     archivedAt: v.archivedAt,
+    orderAcceptanceEnabled: v.orderAcceptanceEnabled ?? true,
+    ...(admin && v.orderClosureReason ? { orderClosureReason: v.orderClosureReason } : {}),
     displayOrder: v.displayOrder,
     ...(admin
       ? {
@@ -57,9 +79,17 @@ const safeProduct = (doc, admin = true) => {
     shortDescription: p.shortDescription,
     description: p.description,
     categoryId: String(p.categoryId),
+    promotionalCategoryIds: (p.promotionalCategoryIds ?? []).map(String),
     type: p.type,
     images: p.images ?? [],
     dietaryClassification: p.dietaryClassification,
+    orderingPolicy: p.orderingPolicy ?? 'regular',
+    allowedDeliverySlots: p.allowedDeliverySlots ?? ['morning', 'noon', 'evening'],
+    orderAcceptanceEnabled: p.orderAcceptanceEnabled ?? true,
+    ...(admin && p.orderClosureReason ? { orderClosureReason: p.orderClosureReason } : {}),
+    merchandisingTags: p.merchandisingTags ?? [],
+    featured: p.featured ?? false,
+    promotionalLabel: p.promotionalLabel ?? '',
     allergenInformation: p.allergenInformation,
     storageInstructions: p.storageInstructions,
     preparationInstructions: p.preparationInstructions,
@@ -160,6 +190,8 @@ function variantFromInput(input, compositionRows = []) {
     displayOrder: input.displayOrder ?? 0,
     status: CATALOG_STATUS.INACTIVE,
     archivedAt: null,
+    orderAcceptanceEnabled: input.orderAcceptanceEnabled ?? true,
+    ...(input.orderClosureReason ? { orderClosureReason: input.orderClosureReason } : {}),
     composition: compositionRows.map(({ ingredientId, quantityBaseUnits }) => ({
       ingredientId,
       quantityBaseUnits,
@@ -172,36 +204,75 @@ const idsInVariants = (variants = []) =>
 async function validateReferences({
   product,
   session,
-  categoryIds = [],
-  validateCategoryIds = [],
-  requireActiveCategoryIds = [],
   ingredientIds = [],
   validateIngredientIds = [],
   requireActiveIngredientIds = [],
 }) {
+  const primaryId = String(product.categoryId);
+  const directIds = [
+    ...new Set([primaryId, ...(product.promotionalCategoryIds ?? []).map(String)]),
+  ];
+  const categoryById = new Map();
+  let frontier = directIds;
+  while (frontier.length) {
+    const ids = frontier.filter((id) => !categoryById.has(id));
+    if (!ids.length) break;
+    const categories = await Category.find({ _id: { $in: ids.map(oid) } })
+      .select('_id parentId status archivedAt')
+      .session(session)
+      .lean();
+    categories.forEach((category) => categoryById.set(String(category._id), category));
+    if (ids.some((id) => !categoryById.has(id))) {
+      throw bad('Category is missing or archived.', 'CATEGORY_REFERENCE_INVALID', 409);
+    }
+    frontier = categories
+      .map((category) => category.parentId && String(category.parentId))
+      .filter(Boolean);
+  }
+
+  const categoryIds = new Set();
+  const primaryPath = new Set();
+  for (const directId of directIds) {
+    const seen = new Set();
+    let cursor = directId;
+    let depth = 0;
+    while (cursor) {
+      if (seen.has(cursor))
+        throw bad('Category hierarchy contains a cycle.', 'CATEGORY_HIERARCHY_INVALID', 409);
+      seen.add(cursor);
+      const category = categoryById.get(cursor);
+      if (!category || category.archivedAt) {
+        throw bad('Category is missing or archived.', 'CATEGORY_REFERENCE_INVALID', 409);
+      }
+      depth += 1;
+      if (depth > CATALOG_LIMITS.categoryHierarchyDepth) {
+        throw bad(
+          'Category hierarchy exceeds its supported depth.',
+          'CATEGORY_DEPTH_EXCEEDED',
+          409,
+        );
+      }
+      categoryIds.add(cursor);
+      if (directId === primaryId) primaryPath.add(cursor);
+      cursor = category.parentId ? String(category.parentId) : null;
+    }
+  }
   await fenceCatalogReferences({
-    categoryIds,
+    categoryIds: [...categoryIds],
+    requireActiveCategoryIds: product.status === 'active' ? [...primaryPath] : [],
     ingredientIds,
-    requireActiveCategoryIds,
     requireActiveIngredientIds,
     session,
   });
-  const categories = await Category.find({
-    _id: { $in: validateCategoryIds.map(oid) },
-    archivedAt: null,
-  }).session(session);
-  const categoryById = new Map(categories.map((category) => [String(category._id), category]));
-  const requiredActiveCategories = new Set(requireActiveCategoryIds.map(String));
-  for (const id of validateCategoryIds.map(String)) {
-    const category = categoryById.get(id);
-    if (!category)
-      throw bad(
-        'Category is unavailable for product reference.',
-        'CATEGORY_REFERENCE_INVALID',
-        409,
-      );
-    if (requiredActiveCategories.has(id) && category.status !== 'active')
-      throw bad('Active products require an active category.', 'CATEGORY_REFERENCE_INVALID', 409);
+  if (
+    product.status === 'active' &&
+    [...primaryPath].some((id) => categoryById.get(id)?.status !== CATALOG_STATUS.ACTIVE)
+  ) {
+    throw bad(
+      'Active products require an active primary category path.',
+      'CATEGORY_REFERENCE_INVALID',
+      409,
+    );
   }
 
   const validationIds = new Set(validateIngredientIds.map(String));
@@ -326,6 +397,15 @@ export function createCatalogProductsService() {
           if (!slug) throw bad('Unable to reserve a unique product slug.', 'SLUG_UNAVAILABLE', 409);
           const product = new Product({
             ...input,
+            ...(input.orderingPolicy && !input.allowedDeliverySlots
+              ? {
+                  allowedDeliverySlots: {
+                    breakfast: ['morning'],
+                    lunch: ['noon'],
+                    dinner: ['evening'],
+                  }[input.orderingPolicy] ?? ['morning', 'noon', 'evening'],
+                }
+              : {}),
             normalizedName: normalizeCatalogName(input.name),
             slug,
             status: 'inactive',
@@ -338,12 +418,21 @@ export function createCatalogProductsService() {
             const comp = await canonicalComposition(incoming.composition ?? [], session);
             product.variants.push(variantFromInput(incoming, comp.normalized));
           }
+          assertOrderingPolicy(product);
+          if (
+            (product.promotionalCategoryIds ?? []).some(
+              (id) => String(id) === String(product.categoryId),
+            )
+          ) {
+            throw bad(
+              'Primary category cannot also be a promotional placement.',
+              'DUPLICATE_CATEGORY_PLACEMENT',
+            );
+          }
           const ingredientIds = idsInVariants(product.variants);
           await validateReferences({
             product,
             session,
-            categoryIds: [String(product.categoryId)],
-            validateCategoryIds: [String(product.categoryId)],
             ingredientIds,
             validateIngredientIds: ingredientIds,
           });
@@ -351,11 +440,7 @@ export function createCatalogProductsService() {
           await appendAudit(
             session,
             audit(request, 'product', product._id, 'created', [
-              'name',
-              'categoryId',
-              'type',
-              'variants',
-              'status',
+              ...new Set(['name', ...Object.keys(input), 'status']),
             ]),
           );
           return safeProduct(product);
@@ -373,6 +458,7 @@ export function createCatalogProductsService() {
       if (query.status) filter.status = query.status;
       if (query.categoryId) filter.categoryId = oid(query.categoryId);
       if (query.type) filter.type = query.type;
+      if (query.dietaryClassification) filter.dietaryClassification = query.dietaryClassification;
       if (query.search)
         filter.normalizedName = new RegExp(escapeRegex(normalizeCatalogName(query.search)), 'u');
       const sort = { [query.sort ?? 'displayOrder']: query.direction === 'desc' ? -1 : 1, _id: 1 };
@@ -403,17 +489,12 @@ export function createCatalogProductsService() {
         id,
         expectedVersion,
         request,
-        event: { name: 'updated' },
+        event: {
+          name: input.orderAcceptanceEnabled !== undefined ? 'ordering_updated' : 'updated',
+        },
         fields: Object.keys(input),
         referencePlan: ({ product, before }) => {
-          const oldCategoryId = String(before.categoryId);
-          const categoryId = String(product.categoryId);
-          if (oldCategoryId === categoryId) return {};
-          return {
-            categoryIds: [oldCategoryId, categoryId],
-            validateCategoryIds: [categoryId],
-            requireActiveCategoryIds: product.status === 'active' ? [categoryId] : [],
-          };
+          return {};
         },
         mutate: async (p) => {
           const nextType = input.type ?? p.type;
@@ -433,7 +514,27 @@ export function createCatalogProductsService() {
               'PRODUCT_TYPE_TRANSITION_INVALID',
               409,
             );
-          Object.assign(p, input);
+          const changes = { ...input };
+          if (
+            changes.orderAcceptanceEnabled === true &&
+            !Object.hasOwn(changes, 'orderClosureReason')
+          ) {
+            changes.orderClosureReason = '';
+          }
+          if (changes.orderingPolicy && !changes.allowedDeliverySlots) {
+            const fixedSlot = { breakfast: 'morning', lunch: 'noon', dinner: 'evening' }[
+              changes.orderingPolicy
+            ];
+            if (fixedSlot) changes.allowedDeliverySlots = [fixedSlot];
+          }
+          Object.assign(p, changes);
+          assertOrderingPolicy(p);
+          if ((p.promotionalCategoryIds ?? []).some((id) => String(id) === String(p.categoryId))) {
+            throw bad(
+              'Primary category cannot also be a promotional placement.',
+              'DUPLICATE_CATEGORY_PLACEMENT',
+            );
+          }
           if (input.name) p.normalizedName = normalizeCatalogName(input.name);
           p.type = nextType;
         },
@@ -461,6 +562,17 @@ export function createCatalogProductsService() {
           };
         },
         mutate: (p) => {
+          if (
+            status === 'active' &&
+            p.status !== 'active' &&
+            (!p.dietaryClassification || p.dietaryClassification === 'unknown')
+          ) {
+            throw bad(
+              'A dietary classification is required before activating a product.',
+              'DIETARY_CLASSIFICATION_REQUIRED',
+              409,
+            );
+          }
           p.status = status;
         },
       });
@@ -513,7 +625,10 @@ export function createCatalogProductsService() {
         expectedVersion,
         request,
         eventType: 'product_variant',
-        event: { name: 'updated', variantId },
+        event: {
+          name: input.orderAcceptanceEnabled !== undefined ? 'ordering_updated' : 'updated',
+          variantId,
+        },
         fields: Object.keys(input),
         referencePlan: ({ product, before }) => {
           if (!Object.hasOwn(input, 'composition')) return {};
@@ -544,6 +659,12 @@ export function createCatalogProductsService() {
             }));
           }
           const changes = { ...input };
+          if (
+            changes.orderAcceptanceEnabled === true &&
+            !Object.hasOwn(changes, 'orderClosureReason')
+          ) {
+            changes.orderClosureReason = '';
+          }
           delete changes.composition;
           if (changes.amount !== undefined || changes.unit !== undefined) {
             changes.amount ??= v.quantity.amount;
