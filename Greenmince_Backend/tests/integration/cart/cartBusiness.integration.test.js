@@ -203,7 +203,8 @@ suite('real persisted cart business integration', () => {
 
   const agent = () => request.agent(app).set('Cookie', `gm_customer_access=${customer.token}`);
   const adminCall = (method, path, version) => {
-    let call = request(app)[method](path)
+    let call = request(app)[method](path);
+    call = call
       .set('Origin', origin)
       .set('Cookie', `gm_admin_access=${admin.token}`)
       .set('X-CSRF-Token', admin.csrf);
