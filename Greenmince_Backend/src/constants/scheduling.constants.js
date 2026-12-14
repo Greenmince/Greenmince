@@ -16,6 +16,44 @@ export const SCHEDULING_LIMITS = Object.freeze({
 });
 
 export const MEAL_PERIODS = Object.freeze(['breakfast', 'lunch', 'dinner']);
+export const WEEKLY_PACKAGE_LIMITS = Object.freeze({
+  name: 100,
+  description: 1000,
+  pricePaise: 10000000,
+});
+export const SPECIAL_DAY_LIMITS = Object.freeze({
+  name: 100,
+  description: 2000,
+  offerings: 100,
+  variantsPerOffering: 50,
+  totalVariants: 500,
+  deliveryDates: 31,
+  deliveryPlanningDays: 90,
+  visibilityDays: 366,
+  displayOrder: 1000,
+});
+export const SPECIAL_DAY_PRESENTATION_STYLES = Object.freeze([
+  'default',
+  'festive',
+  'seasonal',
+  'celebration',
+]);
+export const WEEKLY_PACKAGE_REASON_CODES = Object.freeze([
+  'PACKAGE_NOT_CONFIGURED',
+  'PACKAGE_INACTIVE',
+  'PACKAGE_UNAVAILABLE',
+  'BOOKING_NOT_OPEN',
+  'BOOKING_CLOSED',
+  'WRONG_BOOKING_DAY',
+  'INCOMPLETE_WEEKLY_MENU',
+  'OPERATIONAL_CLOSURE',
+  'NO_ELIGIBLE_MEAL',
+  'INVALID_SELECTED_MEAL',
+  'STALE_DELIVERY_WEEK',
+  'ADVANCE_BOOKING_NOT_SUPPORTED',
+  'NO_ELIGIBLE_OFFERINGS',
+  'EVENT_NOT_AVAILABLE',
+]);
 export const SCHEDULING_POLICIES = ORDERING_POLICIES;
 export const SCHEDULING_SLOTS = DELIVERY_SLOTS;
 export const DELIVERY_SLOT_LOCAL_WINDOWS = Object.freeze({
@@ -45,6 +83,7 @@ export const ORDERING_REASON_CODES = Object.freeze({
   ELIGIBILITY_INPUTS_UNRESOLVED: 'ELIGIBILITY_INPUTS_UNRESOLVED',
   CUSTOMER_NOT_VISIBLE: 'CUSTOMER_NOT_VISIBLE',
   CATALOG_REFERENCE_INELIGIBLE: 'CATALOG_REFERENCE_INELIGIBLE',
+  SEASONAL_UNAVAILABLE: 'SEASONAL_UNAVAILABLE',
 });
 
 export const ORDERING_REASON_MESSAGES = Object.freeze({
@@ -68,6 +107,7 @@ export const ORDERING_REASON_MESSAGES = Object.freeze({
   ELIGIBILITY_INPUTS_UNRESOLVED: 'Availability could not be confirmed. Please try again.',
   CUSTOMER_NOT_VISIBLE: 'This item is not currently available in the catalog.',
   CATALOG_REFERENCE_INELIGIBLE: 'This item is not currently available.',
+  SEASONAL_UNAVAILABLE: 'This item is outside its seasonal availability period.',
 });
 
 export const ORDERING_REASON_PRECEDENCE = Object.freeze(Object.keys(ORDERING_REASON_CODES));

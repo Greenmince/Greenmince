@@ -93,6 +93,42 @@ export function getBusinessWeekday(businessDate) {
   return utcDateFromParts(year, month, day).getUTCDay();
 }
 
+// Returns the next Monday-Friday delivery block associated with the upcoming Sunday booking.
+// On Sunday after the selected period's cutoff, discovery advances to the next booking Sunday.
+export function getWeeklyPackageWeek(instant, mealPeriod, { discovery = false } = {}) {
+  if (!(instant instanceof Date) || !Number.isFinite(instant.getTime()))
+    throw new TypeError('A valid UTC Date instant is required.');
+  if (!['breakfast', 'lunch', 'dinner'].includes(mealPeriod))
+    throw new TypeError('Unsupported meal period.');
+  const clock = getBusinessDateTime(instant);
+  const weekday = getBusinessWeekday(clock.businessDate);
+  let daysUntilSunday = (7 - weekday) % 7;
+  if (
+    weekday === 0 &&
+    discovery &&
+    clock.minuteOfDay >= (mealPeriod === 'breakfast' ? 21 * 60 : 24 * 60)
+  )
+    daysUntilSunday = 7;
+  if (weekday !== 0 && daysUntilSunday === 0) daysUntilSunday = 7;
+  const sunday = addBusinessDays(clock.businessDate, daysUntilSunday);
+  const monday = addBusinessDays(sunday, 1);
+  return {
+    bookingSunday: sunday,
+    deliveryDates: Array.from({ length: 5 }, (_, index) => addBusinessDays(monday, index)),
+  };
+}
+
+export function getWeeklyPackageBookingState(instant, mealPeriod) {
+  const clock = getBusinessDateTime(instant);
+  const weekday = getBusinessWeekday(clock.businessDate);
+  if (weekday === 1 && clock.minuteOfDay === 0 && clock.second === 0 && clock.millisecond === 0)
+    return 'closed';
+  if (weekday !== 0) return 'wrong_booking_day';
+  if (clock.minuteOfDay < 15 * 60) return 'not_open';
+  if (clock.minuteOfDay >= (mealPeriod === 'breakfast' ? 21 * 60 : 24 * 60)) return 'closed';
+  return 'open';
+}
+
 export function businessDateTimeToUtc(businessDate, time) {
   assertBusinessDate(businessDate);
   if (typeof time !== 'string' || !/^\d{2}:\d{2}:\d{2}(?:\.\d{3})?$/u.test(time)) {

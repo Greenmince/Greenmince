@@ -190,9 +190,10 @@ export function createSchedulingPublicService({
           schedulingService.resolveOperationalSnapshot({ deliveryDate }),
         ]);
         const allOfferings = MEAL_PERIODS.flatMap((period) => menus.get(period)?.offerings ?? []);
-        const products = await catalogService.getPublicProductsByIds([
-          ...new Set(allOfferings.map((offering) => offering.productId)),
-        ]);
+        const products = await catalogService.getPublicProductsByIds(
+          [...new Set(allOfferings.map((offering) => offering.productId))],
+          { deliveryDate, now },
+        );
         const productsById = new Map(products.map((product) => [product.id, product]));
         const selections = allOfferings.map((offering) => ({
           productId: offering.productId,
@@ -285,7 +286,7 @@ export function createSchedulingPublicService({
       const now = clock();
       const deliveryDate = resolveDate(requestedDate, now);
       return coordinatedRead(async () => {
-        const product = await catalogService.getPublicProductById(productId);
+        const product = await catalogService.getPublicProductById(productId, { deliveryDate, now });
         if (!product) throw unavailable();
         if (product.type === 'meal' || product.orderingPolicy !== 'regular') {
           const visibleMealIds = await getPublicMealProductIds({ deliveryDate, now });

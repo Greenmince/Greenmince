@@ -1175,7 +1175,12 @@ export function createSchedulingAdminService() {
       return fence?.version ?? 0;
     },
 
-    async evaluateProductsForDelivery({ selections, deliveryDate, now = new Date() }) {
+    async evaluateProductsForDelivery({
+      selections,
+      deliveryDate,
+      now = new Date(),
+      evaluationMode = 'daily',
+    }) {
       assertBusinessDate(deliveryDate, 'deliveryDate');
       if (!Array.isArray(selections) || selections.length > 5000) {
         throw fail(
@@ -1269,6 +1274,7 @@ export function createSchedulingAdminService() {
           weekendMealExceptions,
           menu,
           selectedSlot: selection.slot,
+          evaluationMode,
         });
       });
     },

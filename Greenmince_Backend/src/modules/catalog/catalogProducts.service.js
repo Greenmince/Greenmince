@@ -88,6 +88,8 @@ const safeProduct = (doc, admin = true) => {
     orderAcceptanceEnabled: p.orderAcceptanceEnabled ?? true,
     ...(admin && p.orderClosureReason ? { orderClosureReason: p.orderClosureReason } : {}),
     merchandisingTags: p.merchandisingTags ?? [],
+    specialItem: p.specialItem ?? false,
+    seasonalAvailability: p.seasonalAvailability ?? null,
     featured: p.featured ?? false,
     promotionalLabel: p.promotionalLabel ?? '',
     allergenInformation: p.allergenInformation,

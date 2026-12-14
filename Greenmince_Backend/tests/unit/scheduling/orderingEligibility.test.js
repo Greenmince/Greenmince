@@ -7,6 +7,8 @@ import {
   getDeliverySlotBoundaries,
   getBusinessWeekday,
   getNextBusinessDate,
+  getWeeklyPackageWeek,
+  getWeeklyPackageBookingState,
   isBusinessDate,
   isWithinPlanningHorizon,
 } from '../../../src/utils/scheduling/businessTime.js';
@@ -91,6 +93,66 @@ const evaluateAt = ({
   });
 
 describe('Asia/Kolkata business time utilities', () => {
+  it('calculates weekly package dates and Sunday booking boundaries in Asia/Kolkata', () => {
+    const beforeOpen = new Date('2026-05-10T09:29:59.999Z');
+    const opens = new Date('2026-05-10T09:30:00.000Z');
+    const beforeBreakfastClose = new Date('2026-05-10T15:29:59.999Z');
+    const breakfastCloses = new Date('2026-05-10T15:30:00.000Z');
+    const midnight = new Date('2026-05-10T18:30:00.000Z');
+    expect(getWeeklyPackageWeek(opens, 'lunch')).toEqual({
+      bookingSunday: '2026-05-10',
+      deliveryDates: ['2026-05-11', '2026-05-12', '2026-05-13', '2026-05-14', '2026-05-15'],
+    });
+    expect(getWeeklyPackageBookingState(beforeOpen, 'lunch')).toBe('not_open');
+    expect(getWeeklyPackageBookingState(opens, 'lunch')).toBe('open');
+    expect(getWeeklyPackageBookingState(beforeBreakfastClose, 'breakfast')).toBe('open');
+    expect(getWeeklyPackageBookingState(breakfastCloses, 'breakfast')).toBe('closed');
+    expect(
+      getWeeklyPackageWeek(breakfastCloses, 'breakfast', { discovery: true }).bookingSunday,
+    ).toBe('2026-05-17');
+    expect(getWeeklyPackageBookingState(midnight, 'lunch')).toBe('closed');
+    expect(getWeeklyPackageBookingState(new Date('2026-05-11T18:30:00.001Z'), 'lunch')).toBe(
+      'wrong_booking_day',
+    );
+    expect(
+      getWeeklyPackageWeek(new Date('2026-12-27T09:30:00.000Z'), 'lunch').deliveryDates,
+    ).toEqual(['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01']);
+    expect(
+      getWeeklyPackageWeek(new Date('2024-02-25T09:30:00.000Z'), 'lunch').deliveryDates,
+    ).toEqual(['2024-02-26', '2024-02-27', '2024-02-28', '2024-02-29', '2024-03-01']);
+    expect(
+      getWeeklyPackageWeek(new Date('2026-05-16T12:00:00.000Z'), 'lunch', {
+        discovery: true,
+      }).bookingSunday,
+    ).toBe('2026-05-17');
+  });
+
+  it('keeps ordinary daily cutoff enforcement while weekly meal checks ignore that daily window', () => {
+    const instant = new Date('2026-05-10T16:30:00.000Z'); // Sunday 22:00 IST
+    const input = {
+      now: instant,
+      deliveryDate: '2026-05-11',
+      product: activeProduct('breakfast', ['morning'], { type: 'meal' }),
+      variant: activeVariant(),
+      primaryCategoryPath: [activeCategory()],
+      operational: openOperations(),
+      menu: {
+        resolved: true,
+        published: true,
+        eligible: true,
+        mealPeriod: 'breakfast',
+        deliveryDate: '2026-05-11',
+        productId: 'product-1',
+        variantId: 'variant-1',
+      },
+      selectedSlot: 'morning',
+    };
+    expect(evaluateOrderingEligibility(input).eligible).toBe(false);
+    expect(
+      evaluateOrderingEligibility({ ...input, evaluationMode: 'weekly-package' }).eligible,
+    ).toBe(true);
+  });
+
   it('converts UTC instants into the business date across UTC date transitions', () => {
     expect(getBusinessDateTime(new Date('2026-05-10T18:29:59.999Z'))).toMatchObject({
       businessDate: '2026-05-10',
@@ -309,6 +371,24 @@ describe('automatic ordering and slot eligibility', () => {
 });
 
 describe('delivery dates, catalog restrictions, and operational state', () => {
+  it('applies seasonal inclusive boundaries to delivery dates', () => {
+    const inSeason = evaluateAt({
+      product: activeProduct('breakfast', ['morning'], {
+        seasonalAvailability: { startDate: '2026-05-11', endDate: '2026-05-11' },
+      }),
+      policy: 'breakfast',
+      slots: ['morning'],
+    });
+    const outOfSeason = evaluateAt({
+      product: activeProduct('breakfast', ['morning'], {
+        seasonalAvailability: { startDate: '2026-05-12', endDate: '2026-05-20' },
+      }),
+      policy: 'breakfast',
+      slots: ['morning'],
+    });
+    expect(inSeason.eligible).toBe(true);
+    expect(outOfSeason.reasonCodes).toContain('SEASONAL_UNAVAILABLE');
+  });
   it('applies meal weekdays from delivery date and scopes weekend exceptions to one period', () => {
     const fridayForSaturday = evaluateAt({
       instant: '2026-05-15T09:30:00.000Z',

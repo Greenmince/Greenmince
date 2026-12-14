@@ -21,6 +21,21 @@ import { createAdminCatalogRoutes } from './routes/catalog/adminCatalog.routes.j
 import { createPublicCatalogRoutes } from './routes/catalog/publicCatalog.routes.js';
 import { createAdminSchedulingRoutes } from './routes/scheduling/adminScheduling.routes.js';
 import { createPublicSchedulingRoutes } from './routes/scheduling/publicScheduling.routes.js';
+import { createAdminWeeklyPackagesRoutes } from './routes/weeklyPackages/adminWeeklyPackages.routes.js';
+import { createPublicWeeklyPackagesRoutes } from './routes/weeklyPackages/publicWeeklyPackages.routes.js';
+import { createWeeklyPackagesService } from './modules/weeklyPackages/weeklyPackages.service.js';
+import {
+  createAdminSpecialDaysRoutes,
+  createPublicSpecialDaysRoutes,
+} from './routes/specialDays/specialDays.routes.js';
+import { createSpecialDaysService } from './modules/specialDays/specialDays.service.js';
+import {
+  createAdminCapacityLimitRoutes,
+  createAdminComboOfferRoutes,
+  createPublicComboOfferRoutes,
+} from './routes/combos/combos.routes.js';
+import { createComboOffersService } from './modules/combos/comboOffers.service.js';
+import { createCapacityLimitsService } from './modules/combos/capacityLimits.service.js';
 import { createCatalogPublicService } from './modules/catalog/catalogPublic.service.js';
 import { createSchedulingAdminService } from './modules/scheduling/schedulingAdmin.service.js';
 import { createSchedulingPublicService } from './modules/scheduling/schedulingPublic.service.js';
@@ -82,6 +97,19 @@ export function createApp({
     schedulingService: schedulingDataService,
     catalogService: catalogDataService,
   });
+  const weeklyPackagesService = createWeeklyPackagesService({
+    schedulingService: schedulingDataService,
+    catalogService: catalogDataService,
+  });
+  const specialDaysService = createSpecialDaysService({
+    schedulingService: schedulingDataService,
+    catalogService: catalogDataService,
+  });
+  const comboOffersService = createComboOffersService({
+    schedulingService: schedulingDataService,
+    catalogService: catalogDataService,
+  });
+  const capacityLimitsService = createCapacityLimitsService();
   app.use(
     '/api/v1/catalog',
     createPublicCatalogRoutes({
@@ -89,11 +117,33 @@ export function createApp({
     }),
   );
   app.use('/api/v1/scheduling', createPublicSchedulingRoutes({ service: publicSchedulingService }));
+  app.use(
+    '/api/v1/weekly-packages',
+    createPublicWeeklyPackagesRoutes({ service: weeklyPackagesService }),
+  );
+  app.use('/api/v1/special-days', createPublicSpecialDaysRoutes({ service: specialDaysService }));
+  app.use('/api/v1/combo-offers', createPublicComboOfferRoutes({ service: comboOffersService }));
   if (configuration.AUTH_ENABLED && configuration.auth?.enabled) {
     app.use('/api/v1/auth', createAuthRoutes({ configuration, service: authService }));
     app.use('/api/v1/admin/auth', createAdminAuthRoutes({ configuration, service: authService }));
     app.use('/api/v1/admin', createAdminCatalogRoutes({ configuration }));
     app.use('/api/v1/admin/scheduling', createAdminSchedulingRoutes({ configuration }));
+    app.use(
+      '/api/v1/admin/weekly-packages',
+      createAdminWeeklyPackagesRoutes({ configuration, service: weeklyPackagesService }),
+    );
+    app.use(
+      '/api/v1/admin/special-days',
+      createAdminSpecialDaysRoutes({ configuration, service: specialDaysService }),
+    );
+    app.use(
+      '/api/v1/admin/combo-offers',
+      createAdminComboOfferRoutes({ configuration, service: comboOffersService }),
+    );
+    app.use(
+      '/api/v1/admin/capacity-limits',
+      createAdminCapacityLimitRoutes({ configuration, service: capacityLimitsService }),
+    );
     app.use('/api/v1', createProfileRoutes({ configuration, service: authService }));
   }
   app.use(notFound);

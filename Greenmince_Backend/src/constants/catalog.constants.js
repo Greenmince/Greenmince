@@ -133,6 +133,24 @@ export const CATALOG_LIMITS = Object.freeze({
   categoryHierarchyDepth: 2,
 });
 
+export const COMBO_LIMITS = Object.freeze({
+  name: 100,
+  description: 2000,
+  pricePaise: 10_000_000,
+  components: 20,
+  componentQuantity: 100,
+  totalQuantity: 100,
+  defaultPageSize: 20,
+  maxPageSize: 50,
+  displayOrder: 1000,
+});
+
+export const CAPACITY_LIMITS = Object.freeze({
+  quantity: 100_000,
+  defaultPageSize: 20,
+  maxPageSize: 100,
+});
+
 export const CATALOG_AUDIT_EVENTS = Object.freeze([
   'catalog.category.created',
   'catalog.category.updated',
@@ -194,6 +212,8 @@ export const CATALOG_AUDIT_FIELDS = Object.freeze([
   'sku',
   'variantName',
   'composition',
+  'specialItem',
+  'seasonalAvailability',
   'amount',
   'unit',
 ]);

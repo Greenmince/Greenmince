@@ -8,6 +8,7 @@ import {
   VARIANT_UNITS,
 } from '../../constants/catalog.constants.js';
 import { validateCatalog } from './catalogMasters.validation.js';
+import { addBusinessDays, isBusinessDate } from '../../utils/scheduling/businessTime.js';
 
 const oid = z.string().regex(/^[a-f\d]{24}$/iu);
 const name = (max) => z.string().trim().min(1).max(max);
@@ -178,6 +179,17 @@ const productFields = {
       (tags) => new Set(tags.map((tag) => tag.toLowerCase())).size === tags.length,
       'Merchandising tags must be unique.',
     ),
+  specialItem: z.boolean(),
+  seasonalAvailability: z
+    .object({
+      startDate: z.string().refine(isBusinessDate),
+      endDate: z.string().refine(isBusinessDate),
+    })
+    .strict()
+    .refine(
+      ({ startDate, endDate }) => startDate <= endDate && endDate <= addBusinessDays(startDate, 89),
+      'Seasonal availability must be an inclusive range of 1 to 90 dates.',
+    ),
   featured: z.boolean(),
   promotionalLabel: z.string().trim().max(CATALOG_LIMITS.promotionalLabel),
   ...food,
@@ -197,6 +209,8 @@ export const productCreateSchema = z
     orderAcceptanceEnabled: productFields.orderAcceptanceEnabled.optional(),
     orderClosureReason: productFields.orderClosureReason,
     merchandisingTags: productFields.merchandisingTags.optional(),
+    specialItem: productFields.specialItem.optional(),
+    seasonalAvailability: productFields.seasonalAvailability.optional(),
     featured: productFields.featured.optional(),
     promotionalLabel: productFields.promotionalLabel.optional(),
     ...Object.fromEntries(Object.entries(food).map(([key, schema]) => [key, schema.optional()])),
@@ -210,6 +224,7 @@ export const productCreateSchema = z
 export const productUpdateSchema = z
   .object(productFields)
   .partial()
+  .extend({ seasonalAvailability: productFields.seasonalAvailability.nullable().optional() })
   .strict()
   .superRefine((value, context) => {
     validatePolicy(value, context);
