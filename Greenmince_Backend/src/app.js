@@ -39,6 +39,12 @@ import { createCapacityLimitsService } from './modules/combos/capacityLimits.ser
 import { createCatalogPublicService } from './modules/catalog/catalogPublic.service.js';
 import { createSchedulingAdminService } from './modules/scheduling/schedulingAdmin.service.js';
 import { createSchedulingPublicService } from './modules/scheduling/schedulingPublic.service.js';
+import { createCustomerAddressesRoutes } from './routes/addresses/customerAddresses.routes.js';
+import {
+  createAdminDeliveryRoutes,
+  createCustomerDeliveryEstimateRoutes,
+} from './routes/delivery/delivery.routes.js';
+import { createDeliveryService } from './modules/delivery/delivery.service.js';
 
 const defaultConfiguration = validateEnvironment({});
 
@@ -51,6 +57,8 @@ export function createApp({
   httpLogger,
   apiRateLimiter,
   authService,
+  deliveryService,
+  distanceProvider,
 } = {}) {
   const app = express();
   const appLogger =
@@ -110,6 +118,8 @@ export function createApp({
     catalogService: catalogDataService,
   });
   const capacityLimitsService = createCapacityLimitsService();
+  const deliveryDataService =
+    deliveryService ?? createDeliveryService({ ...(distanceProvider ? { distanceProvider } : {}) });
   app.use(
     '/api/v1/catalog',
     createPublicCatalogRoutes({
@@ -144,7 +154,16 @@ export function createApp({
       '/api/v1/admin/capacity-limits',
       createAdminCapacityLimitRoutes({ configuration, service: capacityLimitsService }),
     );
+    app.use(
+      '/api/v1/admin/delivery',
+      createAdminDeliveryRoutes({ configuration, service: deliveryDataService }),
+    );
     app.use('/api/v1', createProfileRoutes({ configuration, service: authService }));
+    app.use('/api/v1', createCustomerAddressesRoutes({ configuration }));
+    app.use(
+      '/api/v1',
+      createCustomerDeliveryEstimateRoutes({ configuration, service: deliveryDataService }),
+    );
   }
   app.use(notFound);
   app.use(errorHandler);

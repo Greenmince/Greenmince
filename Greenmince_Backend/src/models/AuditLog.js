@@ -4,6 +4,63 @@ import { CATALOG_AUDIT_EVENTS, CATALOG_AUDIT_FIELDS } from '../constants/catalog
 
 const allowedEvents = new Set([...Object.values(AUTH_AUDIT_EVENT), ...CATALOG_AUDIT_EVENTS]);
 const safeReasonCode = (value) => /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
+const deliveryAddressSchema = new mongoose.Schema(
+  {
+    houseBuilding: { type: String, required: true, maxlength: 150 },
+    street: { type: String, maxlength: 150 },
+    area: { type: String, required: true, maxlength: 100 },
+    landmark: { type: String, maxlength: 150 },
+    city: { type: String, required: true, maxlength: 100 },
+    pinCode: { type: String, required: true, match: /^[1-9][0-9]{5}$/ },
+    state: { type: String, required: true, maxlength: 100 },
+    country: { type: String, enum: ['India'], required: true },
+  },
+  { _id: false, strict: 'throw' },
+);
+const deliverySlabSchema = new mongoose.Schema(
+  {
+    upToDistanceMeters: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 100_000,
+      validate: Number.isSafeInteger,
+    },
+    feePaise: {
+      type: Number,
+      required: true,
+      min: 0,
+      max: 10_000_000,
+      validate: Number.isSafeInteger,
+    },
+  },
+  { _id: false, strict: 'throw' },
+);
+const deliveryConfigurationStateSchema = new mongoose.Schema(
+  {
+    version: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    hubId: { type: String, required: true, maxlength: 36 },
+    hubName: { type: String, required: true, maxlength: 100 },
+    hubAddress: { type: deliveryAddressSchema, required: true },
+    latitude: { type: Number, required: true, min: -90, max: 90 },
+    longitude: { type: Number, required: true, min: -180, max: 180 },
+    deliveryEnabled: { type: Boolean, required: true },
+    supportedPinCodes: {
+      type: [{ type: String, match: /^[1-9][0-9]{5}$/ }],
+      required: true,
+      maxlength: 500,
+    },
+    maximumDeliveryDistanceMeters: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 100_000,
+      validate: Number.isSafeInteger,
+    },
+    pricingSlabs: { type: [deliverySlabSchema], required: true, maxlength: 50 },
+  },
+  { _id: false, strict: 'throw' },
+);
 const metadataSchema = new mongoose.Schema(
   {
     context: { type: String, enum: ['customer', 'admin'] },
@@ -19,6 +76,8 @@ const metadataSchema = new mongoose.Schema(
     previousState: { type: String, maxlength: 32 },
     newState: { type: String, maxlength: 32 },
     internalReason: { type: String, maxlength: 240 },
+    deliveryConfigurationBefore: { type: deliveryConfigurationStateSchema, default: undefined },
+    deliveryConfigurationAfter: { type: deliveryConfigurationStateSchema, default: undefined },
   },
   { _id: false, strict: 'throw' },
 );
@@ -55,6 +114,7 @@ const schema = new mongoose.Schema(
         'special_day',
         'combo_offer',
         'variant_capacity_limit',
+        'delivery_configuration',
       ],
     },
     targetId: { type: String, maxlength: 128, match: /^[A-Za-z0-9_-]+$/ },
