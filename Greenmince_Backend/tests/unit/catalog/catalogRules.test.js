@@ -75,7 +75,14 @@ describe('catalog normalization and exact measurement rules', () => {
 
   it('defines the approved canonical units and operational limits', () => {
     expect(CANONICAL_UNIT_BY_DIMENSION).toEqual({ mass: 'mg', volume: 'uL', count: 'each' });
-    expect(PRODUCT_TYPES).toEqual(['meal', 'ingredient_kit', 'prepared_ingredient', 'cut_fruit']);
+    expect(PRODUCT_TYPES).toEqual([
+      'meal',
+      'ingredient_kit',
+      'prepared_ingredient',
+      'cut_fruit',
+      'batter',
+      'ready_to_eat',
+    ]);
     expect(CATALOG_LIMITS).toMatchObject({
       variantsPerProduct: 50,
       compositionRowsPerVariant: 50,

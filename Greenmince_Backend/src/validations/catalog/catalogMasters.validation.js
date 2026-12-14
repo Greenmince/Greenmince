@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { CATALOG_LIMITS, CATALOG_STATUS } from '../../constants/catalog.constants.js';
+import {
+  CATALOG_LIMITS,
+  CATALOG_STATUS,
+  CATEGORY_PRESENTATION_STYLES,
+} from '../../constants/catalog.constants.js';
 import { AppError } from '../../utils/AppError.js';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/iu);
@@ -7,6 +11,47 @@ const status = z.enum(Object.values(CATALOG_STATUS));
 const boundedName = (max) => z.string().trim().min(1).max(max);
 const optionalDescription = z.string().trim().max(CATALOG_LIMITS.description).optional();
 const displayOrder = z.number().int().min(0).max(CATALOG_LIMITS.displayOrder).optional();
+const parentId = objectId.nullable();
+const closureFields = {
+  customerVisible: z.boolean(),
+  orderAcceptanceEnabled: z.boolean(),
+  orderClosureReason: z.string().trim().min(3).max(240).optional(),
+};
+const image = z
+  .object({
+    assetId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(CATALOG_LIMITS.imageAssetId)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9/_-]*$/u),
+    altText: z.string().trim().max(CATALOG_LIMITS.imageAltText).optional(),
+    width: z.number().int().min(1).max(CATALOG_LIMITS.imageDimension).optional(),
+    height: z.number().int().min(1).max(CATALOG_LIMITS.imageDimension).optional(),
+    format: z.string().trim().toLowerCase().max(CATALOG_LIMITS.imageFormat).optional(),
+  })
+  .strict();
+const merchandisingFields = {
+  presentationStyle: z.enum(CATEGORY_PRESENTATION_STYLES),
+  featured: z.boolean(),
+  promotionalLabel: z.string().trim().max(CATALOG_LIMITS.promotionalLabel),
+};
+const validateCategoryClosure = (value, context) => {
+  if (value.orderAcceptanceEnabled === false && !value.orderClosureReason?.trim()) {
+    context.addIssue({
+      code: 'custom',
+      path: ['orderClosureReason'],
+      message: 'A short reason is required when order acceptance is disabled.',
+    });
+  }
+  if (value.orderAcceptanceEnabled === true && value.orderClosureReason !== undefined) {
+    context.addIssue({
+      code: 'custom',
+      path: ['orderClosureReason'],
+      message: 'Remove the closure reason when order acceptance is enabled.',
+    });
+  }
+};
 
 const pageNumber = z
   .string()
@@ -25,7 +70,7 @@ const queryBase = z.object({
   search: z.string().trim().min(1).max(CATALOG_LIMITS.search).optional(),
   status: status.optional(),
   includeArchived: booleanQuery.optional(),
-  sort: z.enum(['displayOrder', 'name', 'createdAt']).optional(),
+  sort: z.enum(['displayOrder', 'name', 'createdAt', 'featured']).optional(),
   direction: z.enum(['asc', 'desc']).optional(),
 });
 
@@ -34,16 +79,34 @@ export const categoryCreateSchema = z
     name: boundedName(CATALOG_LIMITS.categoryName),
     description: optionalDescription,
     displayOrder,
+    image: image.optional(),
+    parentId: parentId.optional(),
+    ...Object.fromEntries(
+      Object.entries(closureFields).map(([key, schema]) => [key, schema.optional()]),
+    ),
+    ...Object.fromEntries(
+      Object.entries(merchandisingFields).map(([key, schema]) => [key, schema.optional()]),
+    ),
   })
-  .strict();
+  .strict()
+  .superRefine(validateCategoryClosure);
 
 export const categoryUpdateSchema = z
   .object({
     name: boundedName(CATALOG_LIMITS.categoryName).optional(),
     description: optionalDescription,
     displayOrder,
+    image: image.optional(),
+    parentId: parentId.optional(),
+    ...Object.fromEntries(
+      Object.entries(closureFields).map(([key, schema]) => [key, schema.optional()]),
+    ),
+    ...Object.fromEntries(
+      Object.entries(merchandisingFields).map(([key, schema]) => [key, schema.optional()]),
+    ),
   })
   .strict()
+  .superRefine(validateCategoryClosure)
   .refine((value) => Object.keys(value).length > 0, 'At least one editable field is required.');
 
 export const ingredientCreateSchema = z
@@ -64,7 +127,13 @@ export const ingredientUpdateSchema = z
 
 export const categoryStatusSchema = z.object({ status }).strict();
 export const ingredientStatusSchema = z.object({ status }).strict();
-export const categoryListQuerySchema = queryBase.strict();
+export const categoryListQuerySchema = queryBase
+  .extend({
+    parentId: objectId.optional(),
+    presentationStyle: z.enum(CATEGORY_PRESENTATION_STYLES).optional(),
+    featured: booleanQuery.optional(),
+  })
+  .strict();
 export const ingredientListQuerySchema = queryBase
   .extend({ sort: z.enum(['name', 'createdAt']).optional() })
   .strict();

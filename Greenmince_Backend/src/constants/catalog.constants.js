@@ -5,6 +5,26 @@ export const PRODUCT_TYPES = Object.freeze([
   'ingredient_kit',
   'prepared_ingredient',
   'cut_fruit',
+  'batter',
+  'ready_to_eat',
+]);
+
+export const DIETARY_CLASSIFICATIONS = Object.freeze([
+  'unknown',
+  'vegetarian',
+  'non_vegetarian',
+  'egg',
+  'vegan',
+]);
+
+export const ORDERING_POLICIES = Object.freeze(['regular', 'breakfast', 'lunch', 'dinner']);
+export const DELIVERY_SLOTS = Object.freeze(['morning', 'noon', 'evening']);
+export const CATEGORY_PRESENTATION_STYLES = Object.freeze([
+  'regular',
+  'festive',
+  'promotional',
+  'kids',
+  'seasonal',
 ]);
 
 export const INGREDIENT_DIMENSIONS = Object.freeze(['mass', 'volume', 'count']);
@@ -106,6 +126,11 @@ export const CATALOG_LIMITS = Object.freeze({
   countBaseUnits: 10_000,
   servingBaseUnits: 100,
   displayOrder: 1_000_000,
+  promotionalCategoriesPerProduct: 20,
+  merchandisingTagsPerProduct: 20,
+  merchandisingTag: 40,
+  promotionalLabel: 100,
+  categoryHierarchyDepth: 2,
 });
 
 export const CATALOG_AUDIT_EVENTS = Object.freeze([
@@ -114,6 +139,7 @@ export const CATALOG_AUDIT_EVENTS = Object.freeze([
   'catalog.category.activated',
   'catalog.category.deactivated',
   'catalog.category.archived',
+  'catalog.category.ordering_updated',
   'catalog.ingredient.created',
   'catalog.ingredient.updated',
   'catalog.ingredient.activated',
@@ -124,11 +150,13 @@ export const CATALOG_AUDIT_EVENTS = Object.freeze([
   'catalog.product.activated',
   'catalog.product.deactivated',
   'catalog.product.archived',
+  'catalog.product.ordering_updated',
   'catalog.product_variant.created',
   'catalog.product_variant.updated',
   'catalog.product_variant.activated',
   'catalog.product_variant.deactivated',
   'catalog.product_variant.archived',
+  'catalog.product_variant.ordering_updated',
 ]);
 
 export const CATALOG_AUDIT_FIELDS = Object.freeze([
@@ -140,7 +168,19 @@ export const CATALOG_AUDIT_FIELDS = Object.freeze([
   'dimension',
   'baseUnit',
   'categoryId',
+  'parentId',
+  'customerVisible',
+  'orderAcceptanceEnabled',
+  'orderClosureReason',
+  'presentationStyle',
+  'featured',
+  'promotionalLabel',
+  'image',
   'type',
+  'promotionalCategoryIds',
+  'orderingPolicy',
+  'allowedDeliverySlots',
+  'merchandisingTags',
   'shortDescription',
   'images',
   'dietaryClassification',

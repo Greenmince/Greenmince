@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Product from '../../models/Product.js';
 import Category from '../../models/Category.js';
 import { CATALOG_LIMITS } from '../../constants/catalog.constants.js';
@@ -102,7 +103,124 @@ function eligibilityStages(productMatch = {}) {
       },
     },
     { $unwind: '$category' },
-    { $match: { 'category.status': 'active', 'category.archivedAt': null } },
+    {
+      $graphLookup: {
+        from: 'categories',
+        startWith: '$categoryId',
+        connectFromField: 'parentId',
+        connectToField: '_id',
+        maxDepth: CATALOG_LIMITS.categoryHierarchyDepth - 1,
+        as: 'primaryCategoryPath',
+      },
+    },
+    {
+      $set: {
+        primaryPathActive: {
+          $allElementsTrue: {
+            $map: {
+              input: '$primaryCategoryPath',
+              as: 'category',
+              in: {
+                $and: [
+                  { $eq: ['$$category.status', 'active'] },
+                  { $eq: ['$$category.archivedAt', null] },
+                ],
+              },
+            },
+          },
+        },
+        primaryPathVisible: {
+          $allElementsTrue: {
+            $map: {
+              input: '$primaryCategoryPath',
+              as: 'category',
+              in: { $ne: ['$$category.customerVisible', false] },
+            },
+          },
+        },
+        primaryPathOrderable: {
+          $allElementsTrue: {
+            $map: {
+              input: '$primaryCategoryPath',
+              as: 'category',
+              in: { $ne: ['$$category.orderAcceptanceEnabled', false] },
+            },
+          },
+        },
+      },
+    },
+    { $match: { primaryPathActive: true } },
+    {
+      $lookup: {
+        from: 'categories',
+        let: { placementIds: { $ifNull: ['$promotionalCategoryIds', []] } },
+        pipeline: [
+          { $match: { $expr: { $in: ['$_id', '$$placementIds'] } } },
+          {
+            $graphLookup: {
+              from: 'categories',
+              startWith: '$_id',
+              connectFromField: 'parentId',
+              connectToField: '_id',
+              maxDepth: CATALOG_LIMITS.categoryHierarchyDepth - 1,
+              as: 'categoryPath',
+            },
+          },
+          {
+            $set: {
+              categoryPathEligible: {
+                $allElementsTrue: {
+                  $map: {
+                    input: '$categoryPath',
+                    as: 'category',
+                    in: {
+                      $and: [
+                        { $eq: ['$$category.status', 'active'] },
+                        { $eq: ['$$category.archivedAt', null] },
+                        { $ne: ['$$category.customerVisible', false] },
+                      ],
+                    },
+                  },
+                },
+              },
+              categoryPathOrderable: {
+                $allElementsTrue: {
+                  $map: {
+                    input: '$categoryPath',
+                    as: 'category',
+                    in: { $ne: ['$$category.orderAcceptanceEnabled', false] },
+                  },
+                },
+              },
+            },
+          },
+          { $match: { status: 'active', archivedAt: null, categoryPathEligible: true } },
+          {
+            $project: {
+              _id: 1,
+              categoryPath: 1,
+              slug: 1,
+              name: 1,
+              parentId: 1,
+              displayOrder: 1,
+              presentationStyle: 1,
+              featured: 1,
+              promotionalLabel: 1,
+              categoryPathOrderable: 1,
+            },
+          },
+        ],
+        as: 'eligiblePromotionalCategories',
+      },
+    },
+    {
+      $match: {
+        $or: [
+          { primaryPathVisible: true },
+          { 'eligiblePromotionalCategories.0': { $exists: true } },
+        ],
+      },
+    },
     {
       $lookup: {
         from: 'ingredients',
@@ -215,93 +333,249 @@ function eligibilityStages(productMatch = {}) {
     { $match: { 'eligibleVariants.0': { $exists: true } } },
   ];
 }
-function publicVariant(v) {
+function publicVariant(v, product) {
   return {
     id: v.id,
     name: v.name,
     quantity: { amount: v.quantity.amount, unit: v.quantity.unit },
     pricePaise: v.pricePaise,
     displayOrder: v.displayOrder,
+    catalogAvailability:
+      v.orderAcceptanceEnabled !== false &&
+      product.orderAcceptanceEnabled !== false &&
+      product.primaryPathOrderable !== false
+        ? 'available'
+        : 'temporarily_unavailable',
   };
 }
 function publicProduct(p) {
+  const primaryVisible = p.primaryPathVisible === true;
+  const displayedCategory = primaryVisible
+    ? p.category
+    : (p.eligiblePromotionalCategories?.[0] ?? p.category);
   return {
     id: String(p._id),
     slug: p.slug,
     name: p.name,
     shortDescription: p.shortDescription,
     description: p.description,
-    category: { id: String(p.category._id), slug: p.category.slug, name: p.category.name },
+    category: {
+      id: String(displayedCategory._id),
+      slug: displayedCategory.slug,
+      name: displayedCategory.name,
+      parentId: displayedCategory.parentId ? String(displayedCategory.parentId) : null,
+    },
+    primaryCategory: primaryVisible
+      ? {
+          id: String(p.category._id),
+          slug: p.category.slug,
+          name: p.category.name,
+          parentId: p.category.parentId ? String(p.category.parentId) : null,
+        }
+      : null,
+    promotionalCategories: (p.eligiblePromotionalCategories ?? []).map((category) => ({
+      id: String(category._id),
+      slug: category.slug,
+      name: category.name,
+      parentId: category.parentId ? String(category.parentId) : null,
+      presentationStyle: category.presentationStyle ?? 'regular',
+      featured: category.featured ?? false,
+      promotionalLabel: category.promotionalLabel ?? '',
+      catalogAvailability: category.categoryPathOrderable ? 'available' : 'temporarily_unavailable',
+    })),
     type: p.type,
     images: p.images ?? [],
     dietaryClassification: p.dietaryClassification,
+    orderingPolicy: p.orderingPolicy ?? 'regular',
+    allowedDeliverySlots: p.allowedDeliverySlots ?? ['morning', 'noon', 'evening'],
+    catalogAvailability:
+      p.orderAcceptanceEnabled !== false && p.primaryPathOrderable !== false
+        ? 'available'
+        : 'temporarily_unavailable',
+    featured: p.featured ?? false,
+    promotionalLabel: p.promotionalLabel ?? '',
+    merchandisingTags: p.merchandisingTags ?? [],
     allergenInformation: p.allergenInformation,
     storageInstructions: p.storageInstructions,
     preparationInstructions: p.preparationInstructions,
     consumptionInstructions: p.consumptionInstructions,
-    variants: (p.eligibleVariants ?? []).map(publicVariant),
+    variants: (p.eligibleVariants ?? []).map((variant) => publicVariant(variant, p)),
   };
 }
 function pagination(page, limit, totalItems) {
   return { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) };
 }
-export function createCatalogPublicService() {
-  return {
-    async listCategories() {
-      const ids = await Product.aggregate([
-        ...eligibilityStages(),
-        { $group: { _id: '$category._id' } },
-      ]);
-      const categories = await Category.find({
-        _id: { $in: ids.map((x) => x._id) },
-        status: 'active',
-        archivedAt: null,
-      })
-        .sort({ displayOrder: 1, _id: 1 })
-        .lean();
-      return categories.map((c) => ({
-        id: String(c._id),
-        slug: c.slug,
-        name: c.name,
-        description: c.description,
-        image: c.image ?? null,
-        displayOrder: c.displayOrder,
-      }));
-    },
-    async listProducts(query) {
-      const page = query.page ?? 1;
-      const limit = query.limit ?? CATALOG_LIMITS.defaultPageSize;
-      const match = {};
-      if (query.category) match['category.slug'] = query.category;
-      const productMatch = {};
-      if (query.type) productMatch.type = query.type;
-      if (query.search)
-        productMatch.normalizedName = {
-          $regex: `^${escapeRegex(normalizeCatalogName(query.search))}`,
-          $options: 'u',
-        };
-      const sort = { [query.sort ?? 'displayOrder']: query.direction === 'desc' ? -1 : 1, _id: 1 };
-      const [result] = await Product.aggregate([
-        ...eligibilityStages(productMatch),
-        { $match: match },
-        { $sort: sort },
-        {
-          $facet: {
-            data: [{ $skip: (page - 1) * limit }, { $limit: limit }],
-            metadata: [{ $count: 'totalItems' }],
-          },
+export function createCatalogPublicService({ schedulingService } = {}) {
+  const readConsistently = (work) =>
+    schedulingService?.withCoordinatedRead ? schedulingService.withCoordinatedRead(work) : work();
+  async function withPublicMealVisibility(stages, now) {
+    if (!schedulingService) return stages;
+    const deliveryDate = schedulingService.getNextDeliveryDate(now);
+    const selectedMealProductIds = await schedulingService.getPublicMealProductIds({
+      deliveryDate,
+      now,
+    });
+    return [
+      ...stages,
+      {
+        $match: {
+          $or: [
+            { orderingPolicy: 'regular', type: { $ne: 'meal' } },
+            { orderingPolicy: { $exists: false }, type: { $ne: 'meal' } },
+            { _id: { $in: selectedMealProductIds.map((id) => new mongoose.Types.ObjectId(id)) } },
+          ],
         },
-      ]);
-      const totalItems = result?.metadata?.[0]?.totalItems ?? 0;
-      return {
-        data: (result?.data ?? []).map(publicProduct),
-        pagination: pagination(page, limit, totalItems),
-      };
+      },
+    ];
+  }
+
+  return {
+    async listCategories({ now = new Date() } = {}) {
+      return readConsistently(async () => {
+        const ids = await Product.aggregate([
+          ...eligibilityStages(),
+          ...(await withPublicMealVisibility([], now)),
+          {
+            $project: {
+              visiblePrimary: {
+                $cond: [
+                  '$primaryPathVisible',
+                  { $map: { input: '$primaryCategoryPath', as: 'category', in: '$$category._id' } },
+                  [],
+                ],
+              },
+              promotional: {
+                $reduce: {
+                  input: '$eligiblePromotionalCategories',
+                  initialValue: [],
+                  in: {
+                    $concatArrays: [
+                      '$$value',
+                      {
+                        $map: {
+                          input: '$$this.categoryPath',
+                          as: 'category',
+                          in: '$$category._id',
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          { $project: { categoryIds: { $setUnion: ['$visiblePrimary', '$promotional'] } } },
+          { $unwind: '$categoryIds' },
+          { $group: { _id: '$categoryIds' } },
+        ]);
+        const categories = await Category.find({
+          _id: { $in: ids.map((x) => x._id) },
+          status: 'active',
+          archivedAt: null,
+          customerVisible: { $ne: false },
+        })
+          .sort({ featured: -1, displayOrder: 1, _id: 1 })
+          .lean();
+        return categories.map((c) => ({
+          id: String(c._id),
+          slug: c.slug,
+          name: c.name,
+          parentId: c.parentId ? String(c.parentId) : null,
+          description: c.description,
+          image: c.image ?? null,
+          presentationStyle: c.presentationStyle ?? 'regular',
+          featured: c.featured ?? false,
+          promotionalLabel: c.promotionalLabel ?? '',
+          displayOrder: c.displayOrder,
+        }));
+      });
     },
-    async getProduct(slug) {
-      const [product] = await Product.aggregate([...eligibilityStages({ slug }), { $limit: 1 }]);
-      if (!product) throw missing();
-      return publicProduct(product);
+    async listProducts(query, { now = new Date() } = {}) {
+      return readConsistently(async () => {
+        const page = query.page ?? 1;
+        const limit = query.limit ?? CATALOG_LIMITS.defaultPageSize;
+        const match = {};
+        if (query.category) {
+          match.$or = [
+            { 'primaryCategoryPath.slug': query.category, primaryPathVisible: true },
+            { 'eligiblePromotionalCategories.categoryPath.slug': query.category },
+          ];
+        }
+        const productMatch = {};
+        if (query.type) productMatch.type = query.type;
+        if (query.dietaryClassification)
+          productMatch.dietaryClassification = query.dietaryClassification;
+        if (query.search)
+          productMatch.normalizedName = {
+            $regex: `^${escapeRegex(normalizeCatalogName(query.search))}`,
+            $options: 'u',
+          };
+        const sort = {
+          [query.sort ?? 'displayOrder']: query.direction === 'desc' ? -1 : 1,
+          _id: 1,
+        };
+        const [result] = await Product.aggregate([
+          ...(await withPublicMealVisibility(eligibilityStages(productMatch), now)),
+          { $match: match },
+          { $sort: sort },
+          {
+            $facet: {
+              data: [{ $skip: (page - 1) * limit }, { $limit: limit }],
+              metadata: [{ $count: 'totalItems' }],
+            },
+          },
+        ]);
+        const totalItems = result?.metadata?.[0]?.totalItems ?? 0;
+        const data = (result?.data ?? []).map(publicProduct);
+        const scheduledData = schedulingService
+          ? await schedulingService.enrichCatalogProducts(data, { now })
+          : data;
+        return {
+          data: scheduledData,
+          pagination: pagination(page, limit, totalItems),
+        };
+      });
+    },
+    async getProduct(slug, { now = new Date() } = {}) {
+      return readConsistently(async () => {
+        const [product] = await Product.aggregate([...eligibilityStages({ slug }), { $limit: 1 }]);
+        if (!product) throw missing();
+        if (schedulingService) {
+          const visibleMealIds = await schedulingService.getPublicMealProductIds({
+            deliveryDate: schedulingService.getNextDeliveryDate(now),
+            now,
+          });
+          if (
+            (product.type === 'meal' || product.orderingPolicy !== 'regular') &&
+            !visibleMealIds.includes(String(product._id))
+          )
+            throw missing();
+        }
+        const data = publicProduct(product);
+        return schedulingService
+          ? (await schedulingService.enrichCatalogProducts([data], { now }))[0]
+          : data;
+      });
+    },
+    async getPublicProductById(id) {
+      if (!mongoose.isValidObjectId(id)) return null;
+      const [product] = await Product.aggregate([
+        ...eligibilityStages({ _id: new mongoose.Types.ObjectId(id) }),
+        { $limit: 1 },
+      ]);
+      return product ? publicProduct(product) : null;
+    },
+    async getPublicProductsByIds(ids) {
+      if (!Array.isArray(ids) || ids.length > 90) return [];
+      const products = await Product.aggregate([
+        ...eligibilityStages({
+          _id: {
+            $in: ids.filter(mongoose.isValidObjectId).map((id) => new mongoose.Types.ObjectId(id)),
+          },
+        }),
+        { $sort: { displayOrder: 1, _id: 1 } },
+      ]);
+      return products.map(publicProduct);
     },
   };
 }

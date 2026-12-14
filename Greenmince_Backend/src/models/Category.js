@@ -1,10 +1,19 @@
 import mongoose from 'mongoose';
-import { CATALOG_LIMITS, CATALOG_STATUS } from '../constants/catalog.constants.js';
+import {
+  CATALOG_LIMITS,
+  CATALOG_STATUS,
+  CATEGORY_PRESENTATION_STYLES,
+} from '../constants/catalog.constants.js';
 import { normalizeCatalogName } from '../utils/catalog/catalogRules.js';
 
 const imageSchema = new mongoose.Schema(
   {
-    assetId: { type: String, trim: true, maxlength: CATALOG_LIMITS.imageAssetId },
+    assetId: {
+      type: String,
+      trim: true,
+      maxlength: CATALOG_LIMITS.imageAssetId,
+      match: /^[A-Za-z0-9][A-Za-z0-9/_-]*$/,
+    },
     altText: { type: String, trim: true, maxlength: CATALOG_LIMITS.imageAltText },
     width: {
       type: Number,
@@ -33,6 +42,7 @@ const categorySchema = new mongoose.Schema(
       maxlength: CATALOG_LIMITS.categoryName,
     },
     normalizedName: { type: String, required: true, maxlength: CATALOG_LIMITS.categoryName },
+    parentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', default: null },
     slug: {
       type: String,
       required: true,
@@ -43,6 +53,21 @@ const categorySchema = new mongoose.Schema(
     },
     description: { type: String, trim: true, maxlength: CATALOG_LIMITS.description, default: '' },
     image: { type: imageSchema, default: undefined },
+    presentationStyle: {
+      type: String,
+      enum: CATEGORY_PRESENTATION_STYLES,
+      default: 'regular',
+    },
+    featured: { type: Boolean, default: false },
+    promotionalLabel: {
+      type: String,
+      trim: true,
+      maxlength: CATALOG_LIMITS.promotionalLabel,
+      default: '',
+    },
+    customerVisible: { type: Boolean, default: true },
+    orderAcceptanceEnabled: { type: Boolean, default: true },
+    orderClosureReason: { type: String, trim: true, maxlength: CATALOG_LIMITS.description },
     displayOrder: {
       type: Number,
       min: 0,
@@ -87,9 +112,19 @@ categorySchema.index(
   { status: 1, archivedAt: 1, displayOrder: 1, _id: 1 },
   { name: 'categories_public_order' },
 );
+categorySchema.index({ parentId: 1, displayOrder: 1, _id: 1 }, { name: 'categories_children' });
 
 categorySchema.pre('validate', function normalizeCategory() {
   if (this.name) this.normalizedName = normalizeCatalogName(this.name);
+  if (this.orderAcceptanceEnabled === false && (this.orderClosureReason?.trim().length ?? 0) < 3) {
+    this.invalidate(
+      'orderClosureReason',
+      'A short reason is required when category ordering is closed.',
+    );
+  }
+  if (this.orderAcceptanceEnabled !== false && this.orderClosureReason) {
+    this.invalidate('orderClosureReason', 'An order closure reason is only valid while closed.');
+  }
 });
 
 categorySchema.pre('save', function protectSlug() {

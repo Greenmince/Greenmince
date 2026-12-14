@@ -1,11 +1,32 @@
 import { z } from 'zod';
-import { CATALOG_LIMITS, PRODUCT_TYPES, VARIANT_UNITS } from '../../constants/catalog.constants.js';
+import {
+  CATALOG_LIMITS,
+  DELIVERY_SLOTS,
+  DIETARY_CLASSIFICATIONS,
+  ORDERING_POLICIES,
+  PRODUCT_TYPES,
+  VARIANT_UNITS,
+} from '../../constants/catalog.constants.js';
 import { validateCatalog } from './catalogMasters.validation.js';
 
 const oid = z.string().regex(/^[a-f\d]{24}$/iu);
 const name = (max) => z.string().trim().min(1).max(max);
+const image = z
+  .object({
+    assetId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(CATALOG_LIMITS.imageAssetId)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9/_-]*$/u),
+    altText: z.string().trim().max(CATALOG_LIMITS.imageAltText).optional(),
+    width: z.number().int().min(1).max(CATALOG_LIMITS.imageDimension).optional(),
+    height: z.number().int().min(1).max(CATALOG_LIMITS.imageDimension).optional(),
+    format: z.string().trim().toLowerCase().max(CATALOG_LIMITS.imageFormat).optional(),
+  })
+  .strict();
 const food = {
-  dietaryClassification: z.enum(['unknown', 'vegetarian', 'non_vegetarian', 'vegan']),
+  dietaryClassification: z.enum(DIETARY_CLASSIFICATIONS),
   allergenInformation: z
     .object({
       status: z.enum(['unknown', 'declared']),
@@ -47,9 +68,27 @@ const variant = z
     unit: z.enum(VARIANT_UNITS),
     pricePaise: z.number().int().min(1).max(CATALOG_LIMITS.pricePaise),
     displayOrder: z.number().int().min(0).max(CATALOG_LIMITS.displayOrder).optional(),
+    orderAcceptanceEnabled: z.boolean().optional(),
+    orderClosureReason: z.string().trim().min(3).max(240).optional(),
     composition: composition.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.orderAcceptanceEnabled === false && !value.orderClosureReason?.trim()) {
+      context.addIssue({
+        code: 'custom',
+        path: ['orderClosureReason'],
+        message: 'A short closure reason is required.',
+      });
+    }
+    if (value.orderAcceptanceEnabled === true && value.orderClosureReason !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['orderClosureReason'],
+        message: 'Remove the closure reason when enabling ordering.',
+      });
+    }
+  });
 const variantPatch = z
   .object({
     name: name(CATALOG_LIMITS.variantName).optional(),
@@ -62,9 +101,27 @@ const variantPatch = z
     unit: z.enum(VARIANT_UNITS).optional(),
     pricePaise: z.number().int().min(1).max(CATALOG_LIMITS.pricePaise).optional(),
     displayOrder: z.number().int().min(0).max(CATALOG_LIMITS.displayOrder).optional(),
+    orderAcceptanceEnabled: z.boolean().optional(),
+    orderClosureReason: z.string().trim().min(3).max(240).optional(),
     composition: composition.optional(),
   })
   .strict()
+  .superRefine((value, context) => {
+    if (value.orderAcceptanceEnabled === false && !value.orderClosureReason?.trim()) {
+      context.addIssue({
+        code: 'custom',
+        path: ['orderClosureReason'],
+        message: 'A short closure reason is required.',
+      });
+    }
+    if (value.orderAcceptanceEnabled === true && value.orderClosureReason !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['orderClosureReason'],
+        message: 'Remove the closure reason when enabling ordering.',
+      });
+    }
+  })
   .refine((v) => Object.keys(v).length, 'At least one field is required.');
 const variantPath = z.object({ productId: oid, variantId: z.string().uuid() }).strict();
 const productPath = z.object({ productId: oid }).strict();
@@ -84,6 +141,7 @@ const query = z
     search: z.string().trim().min(1).max(CATALOG_LIMITS.search).optional(),
     categoryId: oid.optional(),
     type: z.enum(PRODUCT_TYPES).optional(),
+    dietaryClassification: z.enum(DIETARY_CLASSIFICATIONS).optional(),
     status: z.enum(['active', 'inactive']).optional(),
     includeArchived: z
       .enum(['true', 'false'])
@@ -99,7 +157,29 @@ const productFields = {
   type: z.enum(PRODUCT_TYPES),
   shortDescription: z.string().trim().max(CATALOG_LIMITS.shortDescription),
   description: z.string().trim().max(CATALOG_LIMITS.description),
+  images: z.array(image).max(CATALOG_LIMITS.productImages),
   displayOrder: z.number().int().min(0).max(CATALOG_LIMITS.displayOrder),
+  promotionalCategoryIds: z
+    .array(oid)
+    .max(CATALOG_LIMITS.promotionalCategoriesPerProduct)
+    .refine((ids) => new Set(ids).size === ids.length, 'Promotional categories must be unique.'),
+  orderingPolicy: z.enum(ORDERING_POLICIES),
+  allowedDeliverySlots: z
+    .array(z.enum(DELIVERY_SLOTS))
+    .min(1)
+    .max(DELIVERY_SLOTS.length)
+    .refine((slots) => new Set(slots).size === slots.length, 'Delivery slots must be unique.'),
+  orderAcceptanceEnabled: z.boolean(),
+  orderClosureReason: z.string().trim().min(3).max(240).optional(),
+  merchandisingTags: z
+    .array(name(CATALOG_LIMITS.merchandisingTag))
+    .max(CATALOG_LIMITS.merchandisingTagsPerProduct)
+    .refine(
+      (tags) => new Set(tags.map((tag) => tag.toLowerCase())).size === tags.length,
+      'Merchandising tags must be unique.',
+    ),
+  featured: z.boolean(),
+  promotionalLabel: z.string().trim().max(CATALOG_LIMITS.promotionalLabel),
   ...food,
 };
 export const productCreateSchema = z
@@ -109,15 +189,32 @@ export const productCreateSchema = z
     type: productFields.type,
     shortDescription: productFields.shortDescription.optional(),
     description: productFields.description.optional(),
+    images: productFields.images.optional(),
     displayOrder: productFields.displayOrder.optional(),
+    promotionalCategoryIds: productFields.promotionalCategoryIds.optional(),
+    orderingPolicy: productFields.orderingPolicy.optional(),
+    allowedDeliverySlots: productFields.allowedDeliverySlots.optional(),
+    orderAcceptanceEnabled: productFields.orderAcceptanceEnabled.optional(),
+    orderClosureReason: productFields.orderClosureReason,
+    merchandisingTags: productFields.merchandisingTags.optional(),
+    featured: productFields.featured.optional(),
+    promotionalLabel: productFields.promotionalLabel.optional(),
     ...Object.fromEntries(Object.entries(food).map(([key, schema]) => [key, schema.optional()])),
     variants: z.array(variant).max(5).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    validatePolicy(value, context);
+    validatePlacements(value, context);
+  });
 export const productUpdateSchema = z
   .object(productFields)
   .partial()
   .strict()
+  .superRefine((value, context) => {
+    validatePolicy(value, context);
+    validatePlacements(value, context);
+  })
   .refine((v) => Object.keys(v).length, 'At least one field is required.');
 export const productIdSchema = productPath;
 export const productVariantPathSchema = variantPath;
@@ -155,3 +252,49 @@ export const publicSlugSchema = z
   .strict();
 export const emptyQuerySchema = z.object({}).strict();
 export const validateProductCatalog = validateCatalog;
+
+function validatePolicy(value, context) {
+  const fixed = { breakfast: 'morning', lunch: 'noon', dinner: 'evening' };
+  if (value.orderingPolicy && value.allowedDeliverySlots) {
+    const expected = fixed[value.orderingPolicy];
+    if (
+      expected &&
+      (value.allowedDeliverySlots.length !== 1 || value.allowedDeliverySlots[0] !== expected)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['allowedDeliverySlots'],
+        message: `${value.orderingPolicy} products require the ${expected} slot only.`,
+      });
+    }
+  }
+  if (value.orderAcceptanceEnabled === false && !value.orderClosureReason?.trim()) {
+    context.addIssue({
+      code: 'custom',
+      path: ['orderClosureReason'],
+      message: 'A short closure reason is required.',
+    });
+  }
+  if (value.orderAcceptanceEnabled === true && value.orderClosureReason !== undefined) {
+    context.addIssue({
+      code: 'custom',
+      path: ['orderClosureReason'],
+      message: 'Remove the closure reason when enabling ordering.',
+    });
+  }
+}
+
+function validatePlacements(value, context) {
+  if (
+    value.categoryId &&
+    value.promotionalCategoryIds?.some(
+      (categoryId) => categoryId.toLowerCase() === value.categoryId.toLowerCase(),
+    )
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['promotionalCategoryIds'],
+      message: 'Primary category cannot also be a promotional placement.',
+    });
+  }
+}

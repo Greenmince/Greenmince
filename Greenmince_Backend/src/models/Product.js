@@ -2,6 +2,9 @@ import mongoose from 'mongoose';
 import {
   CATALOG_LIMITS,
   CATALOG_STATUS,
+  DELIVERY_SLOTS,
+  DIETARY_CLASSIFICATIONS,
+  ORDERING_POLICIES,
   PRODUCT_TYPES,
   VARIANT_UNITS,
 } from '../constants/catalog.constants.js';
@@ -9,7 +12,12 @@ import { normalizeCatalogName, parseExactBaseQuantity } from '../utils/catalog/c
 
 const imageSchema = new mongoose.Schema(
   {
-    assetId: { type: String, trim: true, maxlength: CATALOG_LIMITS.imageAssetId },
+    assetId: {
+      type: String,
+      trim: true,
+      maxlength: CATALOG_LIMITS.imageAssetId,
+      match: /^[A-Za-z0-9][A-Za-z0-9/_-]*$/,
+    },
     altText: { type: String, trim: true, maxlength: CATALOG_LIMITS.imageAltText },
     width: {
       type: Number,
@@ -83,6 +91,8 @@ const variantSchema = new mongoose.Schema(
       default: CATALOG_STATUS.INACTIVE,
     },
     archivedAt: { type: Date, default: null },
+    orderAcceptanceEnabled: { type: Boolean, default: true },
+    orderClosureReason: { type: String, trim: true, maxlength: 240 },
     displayOrder: {
       type: Number,
       min: 0,
@@ -153,9 +163,38 @@ const productSchema = new mongoose.Schema(
     },
     dietaryClassification: {
       type: String,
-      enum: ['unknown', 'vegetarian', 'non_vegetarian', 'vegan'],
+      enum: DIETARY_CLASSIFICATIONS,
       default: 'unknown',
       required: true,
+    },
+    orderingPolicy: { type: String, enum: ORDERING_POLICIES, default: 'regular', required: true },
+    allowedDeliverySlots: {
+      type: [{ type: String, enum: DELIVERY_SLOTS }],
+      default: () => [...DELIVERY_SLOTS],
+      validate: (slots) => slots.length > 0 && new Set(slots).size === slots.length,
+    },
+    promotionalCategoryIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Category' }],
+      default: [],
+      validate: (ids) =>
+        ids.length <= CATALOG_LIMITS.promotionalCategoriesPerProduct &&
+        new Set(ids.map(String)).size === ids.length,
+    },
+    merchandisingTags: {
+      type: [
+        { type: String, trim: true, lowercase: true, maxlength: CATALOG_LIMITS.merchandisingTag },
+      ],
+      default: [],
+      validate: (tags) =>
+        tags.length <= CATALOG_LIMITS.merchandisingTagsPerProduct &&
+        new Set(tags).size === tags.length,
+    },
+    featured: { type: Boolean, default: false },
+    promotionalLabel: {
+      type: String,
+      trim: true,
+      maxlength: CATALOG_LIMITS.promotionalLabel,
+      default: '',
     },
     allergenInformation: {
       type: allergenSchema,
@@ -193,6 +232,8 @@ const productSchema = new mongoose.Schema(
       default: CATALOG_STATUS.INACTIVE,
     },
     archivedAt: { type: Date, default: null },
+    orderAcceptanceEnabled: { type: Boolean, default: true },
+    orderClosureReason: { type: String, trim: true, maxlength: 240 },
     variants: {
       type: [variantSchema],
       default: [],
@@ -239,10 +280,43 @@ productSchema.index(
 
 productSchema.pre('validate', function validateProductInvariants() {
   if (this.name) this.normalizedName = normalizeCatalogName(this.name);
+  const validateClosure = (scope, path) => {
+    if (
+      scope.orderAcceptanceEnabled === false &&
+      (scope.orderClosureReason?.trim().length ?? 0) < 3
+    ) {
+      this.invalidate(
+        `${path}orderClosureReason`,
+        'A reason is required while ordering is closed.',
+      );
+    }
+    if (scope.orderAcceptanceEnabled !== false && scope.orderClosureReason) {
+      this.invalidate(
+        `${path}orderClosureReason`,
+        'A closure reason is only valid while ordering is closed.',
+      );
+    }
+  };
+  validateClosure(this, '');
+  const requiredSlots = {
+    breakfast: ['morning'],
+    lunch: ['noon'],
+    dinner: ['evening'],
+  }[this.orderingPolicy];
+  if (
+    requiredSlots &&
+    (this.allowedDeliverySlots.length !== 1 || this.allowedDeliverySlots[0] !== requiredSlots[0])
+  ) {
+    this.invalidate(
+      'allowedDeliverySlots',
+      `${this.orderingPolicy} requires its single matching slot.`,
+    );
+  }
 
   const variantIds = new Set();
   const skus = new Set();
-  for (const variant of this.variants) {
+  for (const [variantIndex, variant] of this.variants.entries()) {
+    validateClosure(variant, `variants.${variantIndex}.`);
     if (variantIds.has(variant.id))
       this.invalidate('variants', 'Variant identifiers must be unique within a product.');
     variantIds.add(variant.id);
@@ -317,6 +391,23 @@ for (const operation of [
   'findOneAndReplace',
 ]) {
   productSchema.pre(operation, function requireValidatedProductDocumentMutation() {
+    const update = this.getUpdate();
+    const options = this.getOptions();
+    const filterKeys = Object.keys(this.getQuery() ?? {});
+    const inc = update?.$inc;
+    const allowedFilterKeys = ['_id', '__v', 'referenceFence', 'status', 'archivedAt'];
+    const isReferenceFenceOnly =
+      options.catalogReferenceFence === true &&
+      Boolean(options.session) &&
+      Object.keys(update ?? {}).length === 1 &&
+      Object.keys(inc ?? {}).length === 1 &&
+      inc.referenceFence === 1 &&
+      filterKeys.length === allowedFilterKeys.length &&
+      filterKeys.every((key) => allowedFilterKeys.includes(key)) &&
+      Object.hasOwn(this.getQuery() ?? {}, '_id') &&
+      Object.hasOwn(this.getQuery() ?? {}, '__v') &&
+      Object.hasOwn(this.getQuery() ?? {}, 'referenceFence');
+    if (isReferenceFenceOnly) return;
     throw new Error(
       'Product mutations must use validated document saves with optimistic concurrency.',
     );
