@@ -1716,27 +1716,47 @@ suite('administrator catalog masters on isolated replica set', () => {
     });
     const productId = created.body.data.id;
     const [firstId, secondId] = created.body.data.variants.map((variant) => variant.id);
-    const results = await Promise.all([
-      asAdmin(
-        agent,
-        principal,
-        'patch',
-        `/api/v1/admin/products/${productId}/variants/${firstId}`,
-        { version: 0 },
-      ).send({ pricePaise: 201 }),
-      asAdmin(
-        agent,
-        principal,
-        'patch',
-        `/api/v1/admin/products/${productId}/variants/${secondId}`,
-        { version: 0 },
-      ).send({ pricePaise: 202 }),
-    ]);
-    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    const mutations = [
+      { variantId: firstId, originalPricePaise: 100, intendedPricePaise: 201 },
+      { variantId: secondId, originalPricePaise: 100, intendedPricePaise: 202 },
+    ];
+    const results = await Promise.all(
+      mutations.map(async (mutation) => ({
+        ...mutation,
+        response: await asAdmin(
+          agent,
+          principal,
+          'patch',
+          `/api/v1/admin/products/${productId}/variants/${mutation.variantId}`,
+          { version: 0 },
+        ).send({ pricePaise: mutation.intendedPricePaise }),
+      })),
+    );
+    const successful = results.filter(({ response }) => response.status === 200);
+    const conflicted = results.filter(({ response }) => response.status === 409);
+    expect(successful).toHaveLength(1);
+    expect(conflicted).toHaveLength(1);
+    expect(conflicted[0].response.body.code).toBe('CATALOG_CONFLICT');
+
+    const winner = successful[0];
+    const loser = conflicted[0];
+    const updatedWinner = winner.response.body.data.variants.find(
+      (variant) => variant.id === winner.variantId,
+    );
+    expect(updatedWinner.pricePaise).toBe(winner.intendedPricePaise);
+
     const saved = await Product.findById(productId);
     expect(saved.__v).toBe(1);
-    expect(saved.variants.map((variant) => variant.pricePaise).sort()).toEqual([100, 201]);
-    expect(await AuditLog.countDocuments({ eventName: 'catalog.product_variant.updated' })).toBe(1);
+    const savedVariants = new Map(saved.variants.map((variant) => [variant.id, variant]));
+    expect(savedVariants.get(winner.variantId).pricePaise).toBe(winner.intendedPricePaise);
+    expect(savedVariants.get(loser.variantId).pricePaise).toBe(loser.originalPricePaise);
+
+    const audits = await AuditLog.find({ eventName: 'catalog.product_variant.updated' }).lean();
+    expect(audits).toHaveLength(1);
+    expect(audits[0].targetId).toBe(`${productId}_${winner.variantId}`);
+    expect(audits.some((entry) => entry.targetId === `${productId}_${loser.variantId}`)).toBe(
+      false,
+    );
   });
 
   it('records the generated UUID in a variant creation audit target', async () => {
