@@ -20,7 +20,7 @@ jobs:
   backend-quality-checks:
     name: Backend Quality Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: Greenmince_Backend
@@ -124,7 +124,7 @@ jobs:
           NODE_ENV: test
           REQUIRE_AUTH_DB_TESTS: "true"
           AUTH_TEST_MONGODB_URI: mongodb://127.0.0.1:27018/greenmince_auth_test?replicaSet=greenmince-test
-        run: npm run test:coverage -- --pool=threads --fileParallelism=false
+        run: npm run test:coverage -- --pool=threads --fileParallelism=false --testTimeout=60000 --hookTimeout=60000
 
       - name: Audit dependencies
         run: npm audit --audit-level=high

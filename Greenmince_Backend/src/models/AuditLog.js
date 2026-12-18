@@ -67,6 +67,32 @@ const metadataSchema = new mongoose.Schema(
     method: { type: String, enum: ['password', 'google', 'otp', 'totp'] },
     reasonCode: { type: String, maxlength: 64, validate: safeReasonCode },
     count: { type: Number, min: 0, max: 1000000, validate: Number.isSafeInteger },
+    capacityReserved: {
+      type: Number,
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+      validate: Number.isSafeInteger,
+    },
+    capacityConsumed: {
+      type: Number,
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+      validate: Number.isSafeInteger,
+    },
+    capacityCommitted: {
+      type: Number,
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+      validate: Number.isSafeInteger,
+    },
+    capacityOverallocated: {
+      type: Number,
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+      validate: Number.isSafeInteger,
+    },
+    capacityAuthorityVersion: { type: Number, min: 0, validate: Number.isSafeInteger },
+    overallocatedConfirmation: { type: Boolean },
     credentialVersion: { type: Number, min: 0, validate: Number.isSafeInteger },
     changedFields: {
       type: [{ type: String, enum: CATALOG_AUDIT_FIELDS }],

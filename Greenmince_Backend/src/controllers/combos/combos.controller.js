@@ -85,6 +85,12 @@ export function createCapacityLimitsController({ service }) {
       res.set('ETag', `"${data.version}"`);
       return sendSuccess(res, { message: 'Capacity limit retrieved', data });
     },
+    async demand(req, res) {
+      return sendSuccess(res, {
+        message: 'Capacity demand retrieved',
+        data: await service.demand(req.validatedQuery),
+      });
+    },
     async update(req, res) {
       const data = await service.update(
         req.validatedParams.limitId,

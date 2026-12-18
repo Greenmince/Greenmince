@@ -18,6 +18,7 @@ import {
   createOfferingRevision,
 } from '../../utils/catalog/commercialSnapshot.js';
 import { createCustomerAddressesService } from '../addresses/customerAddresses.service.js';
+import { digestCartLine } from '../../utils/cart/cartSelection.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const TTL = 30 * DAY;
@@ -807,6 +808,15 @@ export function createCartService({
       throw conflict();
   }
 
+  function assertLineNotProtected(cart, lineId) {
+    if (cart.purchaseProtection?.lines?.some((item) => item.lineId === lineId))
+      throw fail(
+        'This selection belongs to a pending purchase and cannot be changed yet.',
+        409,
+        'CART_SELECTION_PROTECTED',
+      );
+  }
+
   async function snapshot(productId, variantId, slot, now, requestedDeliveryDate) {
     const deliveryDate = requestedDeliveryDate ?? getNextBusinessDate(now);
     const availability = await schedulingService.getAvailability({
@@ -920,8 +930,9 @@ export function createCartService({
   async function mutate({ customerId, expected, requestId, payload, action }) {
     const now = clock();
     const persisted = await Cart.findOne({ customerId });
-    const isActive = persisted && persisted.expiresAt > now;
-    const isExpired = persisted && !isActive;
+    const protectedPending = Boolean(persisted?.purchaseProtection);
+    const isActive = persisted && (persisted.expiresAt > now || protectedPending);
+    const isExpired = persisted && persisted.expiresAt <= now && !protectedPending;
     const cart = persisted ?? new Cart({ customerId, expiresAt: new Date(now.getTime() + TTL) });
     const fingerprint = hash(payload);
     const prior = isActive ? cart.requests.find((entry) => entry.key === requestId) : null;
@@ -950,8 +961,25 @@ export function createCartService({
       cart.addressSelectionMode = 'automatic';
       cart.deliveryVerification = null;
       cart.deliveryChargeAcknowledgment = null;
+      cart.purchaseProtection = null;
     }
+    const protectedBefore = new Map(
+      (cart.purchaseProtection?.lines ?? []).map((item) => [item.lineId, item]),
+    );
     const resultLineId = await action(cart, now);
+    for (const [lineId, reference] of protectedBefore) {
+      const line = cart.lines.find((item) => item.lineId === lineId);
+      if (
+        !line ||
+        line.quantity !== reference.quantity ||
+        digestCartLine(line) !== reference.digest
+      )
+        throw fail(
+          'This selection belongs to a pending purchase and cannot be changed yet.',
+          409,
+          'CART_SELECTION_PROTECTED',
+        );
+    }
     assertCartBounds(cart);
     if (cart.requests.length === 32) cart.requests.shift();
     cart.requests.push({
@@ -1147,6 +1175,14 @@ export function createCartService({
       requestId,
       payload: input,
       action: async (cart, now) => {
+        const targetDate = input.selections?.[0]?.deliveryDate;
+        const protectedMerge = cart.lines.find(
+          (line) =>
+            line.type === 'weekly' &&
+            line.packageId === input.packageId &&
+            line.deliveryWeek === targetDate,
+        );
+        if (protectedMerge) assertLineNotProtected(cart, protectedMerge.lineId);
         const review = await weeklyReview(input);
         if (!review.packageEligible || !review.selection?.eligible)
           throw fail(
@@ -1342,6 +1378,14 @@ export function createCartService({
       requestId,
       payload: input,
       action: async (cart, now) => {
+        const targetDate = getNextBusinessDate(now);
+        const protectedMerge = cart.lines.find(
+          (line) =>
+            line.type === 'combo' &&
+            line.comboId === input.comboId &&
+            line.deliveryDate === targetDate,
+        );
+        if (protectedMerge) assertLineNotProtected(cart, protectedMerge.lineId);
         const review = await comboReview(input);
         if (!review.eligible)
           throw fail(
@@ -1441,6 +1485,7 @@ export function createCartService({
       action: async (cart, now) => {
         const line = cart.lines.find((item) => item.lineId === lineId);
         if (!line) throw fail('Cart line not found.', 404, 'RESOURCE_NOT_FOUND');
+        assertLineNotProtected(cart, lineId);
         if (
           line.type === 'daily' &&
           (input.selection !== undefined ||
@@ -2074,6 +2119,7 @@ export function createCartService({
       action: async (cart, now) => {
         const resolved = [];
         for (const item of acknowledgments) {
+          assertLineNotProtected(cart, item.lineId);
           const line = cart.lines.find((row) => row.lineId === item.lineId);
           if (!line) throw fail('Cart line not found.', 404, 'RESOURCE_NOT_FOUND');
           const current = await currentCommercial(line);
@@ -2210,6 +2256,7 @@ export function createCartService({
       requestId,
       payload: { operation: 'reschedule', selections },
       action: async (cart, now) => {
+        for (const item of selections) assertLineNotProtected(cart, item.lineId);
         const targetDate = getNextBusinessDate(now);
         if (selections.some((item) => item.targetDate !== targetDate))
           throw fail(

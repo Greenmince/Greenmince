@@ -63,9 +63,12 @@ export function validateTestDatabaseTopology(topology, uri = process.env.AUTH_TE
   return true;
 }
 
-export async function connectTestDatabase(uri = process.env.AUTH_TEST_MONGODB_URI) {
+export async function connectTestDatabase(
+  uri = process.env.AUTH_TEST_MONGODB_URI,
+  { monitorCommands = false } = {},
+) {
   const safeUri = validateTestDatabaseUri({ uri });
-  await mongoose.connect(safeUri, { serverSelectionTimeoutMS: 3000 });
+  await mongoose.connect(safeUri, { serverSelectionTimeoutMS: 3000, monitorCommands });
   try {
     const topology = await mongoose.connection.db.admin().command({ hello: 1 });
     validateTestDatabaseTopology(topology, safeUri);
@@ -80,7 +83,7 @@ export async function connectTestDatabase(uri = process.env.AUTH_TEST_MONGODB_UR
   return mongoose.connection;
 }
 
-export async function clearTestDatabase() {
+export async function clearTestDatabase({ preserveIndexes = false } = {}) {
   if (mongoose.connection.readyState !== 1) {
     throw new Error('Refusing cleanup without an active guarded database connection.');
   }
@@ -88,6 +91,15 @@ export async function clearTestDatabase() {
     throw new Error('Refusing cleanup outside the isolated auth test database.');
   const topology = await mongoose.connection.db.admin().command({ hello: 1 });
   validateTestDatabaseTopology(topology, guardedTestUri);
+  if (preserveIndexes) {
+    const db = mongoose.connection.db;
+    const collections = db.listCollections(
+      { type: 'collection', name: { $not: /^system\./u } },
+      { nameOnly: true },
+    );
+    for await (const { name } of collections) await db.collection(name).deleteMany({});
+    return;
+  }
   await mongoose.connection.dropDatabase();
 }
 

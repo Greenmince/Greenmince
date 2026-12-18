@@ -96,15 +96,45 @@ export const capacityCreateSchema = z
     variantId: uuid,
     deliveryDate: date,
     maxQuantity: z.number().int().safe().min(1).max(CAPACITY_LIMITS.quantity),
+    confirmOverallocated: z.boolean().optional(),
+    capacityAuthorityVersion: z.number().int().safe().min(0).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.confirmOverallocated && value.capacityAuthorityVersion === undefined)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['capacityAuthorityVersion'],
+        message: 'Current capacity authority version is required for confirmation.',
+      });
+  });
 export const capacityUpdateSchema = z
   .object({
     maxQuantity: z.number().int().safe().min(1).max(CAPACITY_LIMITS.quantity).optional(),
     state: z.enum(['enabled', 'disabled']).optional(),
+    confirmOverallocated: z.boolean().optional(),
+    capacityAuthorityVersion: z.number().int().safe().min(0).optional(),
   })
   .strict()
-  .refine((v) => Object.keys(v).length > 0, 'At least one field is required.');
+  .refine(
+    (v) => Object.keys(v).some((key) => ['maxQuantity', 'state'].includes(key)),
+    'At least one capacity field is required.',
+  )
+  .superRefine((value, ctx) => {
+    if (value.confirmOverallocated && value.capacityAuthorityVersion === undefined)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['capacityAuthorityVersion'],
+        message: 'Current capacity authority version is required for confirmation.',
+      });
+  });
+export const capacityDemandQuerySchema = z
+  .object({
+    productId: objectId,
+    variantId: uuid,
+    deliveryDate: date,
+  })
+  .strict();
 export const capacityIdParamsSchema = z.object({ limitId: uuid }).strict();
 export const capacityListQuerySchema = z
   .object({

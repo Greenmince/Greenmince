@@ -52,6 +52,7 @@ const userSchema = new Schema(
     },
     credentialVersion: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
     authStateVersion: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
+    purchaseFence: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
     authMethods: {
       password: { type: passwordMethodSchema, default: undefined },
       google: { type: googleMethodSchema, default: undefined },

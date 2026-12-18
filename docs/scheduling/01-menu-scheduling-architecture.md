@@ -140,3 +140,13 @@ The previous draft recommendation for a mandatory daily menu of all items, fixed
 ## Decisions needed before dependent stages
 
 The finalized regular ordering windows, meal weekday rules, Thoran/Mezhukku ready-to-cook classification, weekly purchase mechanics, one-address-per-purchase contract, and shared capacity scope are approved. Later stages must still define special-event advance booking, exact delivery charges and serviceability boundaries, ordinary COD, partial refunds, payment expiry, cancellation eligibility, capacity release, regulatory labeling, weekly mixed-diet package pricing, menu changes after weekly purchase, procurement composition snapshot timing, and detailed cart behavior while ordering is closed. The 30-minute warning interval is approved. The recommended category visibility interpretation described above requires owner verification. Proposed arbitrary schedule bounds, fixed category names, and default-closed behavior from the superseded draft are not approved.
+
+## Superseding owner decision
+
+COD and payment collection at delivery are no longer supported. New accepted purchases require online prepayment after trusted provider verification; checkout review remains advisory and does not reserve capacity. Earlier COD statements in this architecture are retained as historical implementation context only. Payment expiry and purchase-aware reservation recovery remain assigned to Step 26.5.
+
+## Online-only checkout regression note
+
+The owner-approved payment policy now requires online-prepaid advance booking; the former COD payment-method exclusion in weekly package eligibility is superseded. Weekly package dates, configuration, meal-slot and capacity eligibility remain unchanged. Final guarded backend regression passed 645 tests across 50 files with zero failures/skips in 1,828.21 seconds; aggregate coverage was 85.36/78.10/91.02/87.35% (statements/branches/functions/lines). No scheduling-specific policy or configured business quantity limit was changed for COD removal. Remote CI was not run.
+
+Final regression update: after adding the concurrent financial-resolution race, the guarded suite passed 646 tests across 50 files with zero failures/skips in 1,865.31 seconds. Aggregate statements/branches/functions/lines coverage was 85.37/78.11/91.02/87.36%. This supersedes the earlier 645-test result above.
