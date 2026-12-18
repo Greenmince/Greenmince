@@ -313,6 +313,30 @@ const deliveryAcknowledgmentSchema = new mongoose.Schema(
   { _id: false, strict: 'throw' },
 );
 
+const purchaseProtectionSchema = new mongoose.Schema(
+  {
+    orderId: { type: String, required: true, match: /^[0-9a-f-]{36}$/iu },
+    cartId: { type: String, required: true, match: /^[0-9a-f-]{36}$/iu },
+    originalVersion: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+    lines: {
+      type: [
+        new mongoose.Schema(
+          {
+            lineId: { type: String, required: true, match: /^[0-9a-f-]{36}$/iu },
+            quantity: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+            digest: { type: String, required: true, match: /^[a-f0-9]{64}$/u },
+          },
+          { _id: false, strict: 'throw' },
+        ),
+      ],
+      required: true,
+      validate: (rows) => rows.length > 0 && rows.length <= CART_MAX_LINES,
+    },
+    protectedAt: { type: Date, required: true },
+  },
+  { _id: false, strict: 'throw' },
+);
+
 const schema = new mongoose.Schema(
   {
     cartId: { type: String, required: true, immutable: true, unique: true, default: randomUUID },
@@ -339,6 +363,7 @@ const schema = new mongoose.Schema(
     },
     deliveryVerification: { type: deliveryVerificationSchema, default: null },
     deliveryChargeAcknowledgment: { type: deliveryAcknowledgmentSchema, default: null },
+    purchaseProtection: { type: purchaseProtectionSchema, default: null },
   },
   {
     collection: 'carts',
@@ -349,7 +374,14 @@ const schema = new mongoose.Schema(
   },
 );
 schema.index({ customerId: 1 }, { unique: true, name: 'cart_customer_unique' });
-schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'cart_inactivity_ttl' });
+schema.index(
+  { expiresAt: 1 },
+  {
+    expireAfterSeconds: 0,
+    partialFilterExpression: { purchaseProtection: null },
+    name: 'cart_inactivity_ttl',
+  },
+);
 schema.pre('validate', function validateCartBounds() {
   if (this.lines.length > CART_MAX_LINES || this.requests.length > 32)
     this.invalidate('lines', 'Cart bounds exceeded.');

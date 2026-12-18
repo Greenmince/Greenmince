@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import CustomerAddressBook from '../../models/CustomerAddressBook.js';
 import { AppError } from '../../utils/AppError.js';
+import { withCatalogTransaction } from '../../utils/catalog/catalogTransactions.js';
 
 const fail = (message, status, code) => new AppError(message, status, code);
 const notFound = () => fail('Address not found.', 404, 'RESOURCE_NOT_FOUND');
@@ -42,50 +43,49 @@ function requireVersion(value, current) {
   if (Number(value.slice(1, -1)) !== current) throw conflict();
 }
 
-export function createCustomerAddressesService({ model = CustomerAddressBook } = {}) {
-  async function getBook(customerId) {
-    return model.findOne({ customerId });
+export function createCustomerAddressesService({
+  model = CustomerAddressBook,
+  transaction = withCatalogTransaction,
+} = {}) {
+  async function getBook(customerId, session) {
+    const query = model.findOne({ customerId });
+    if (session) query.session(session);
+    return query;
   }
   async function mutate(customerId, etag, operation) {
-    const book = await getBook(customerId);
-    requireVersion(etag, book?.__v ?? 0);
-    if (!book) {
-      const created = await operation(null);
-      const now = new Date();
-      const firstBook = new model({
-        customerId,
-        addresses: created.addresses.map((address) => ({
-          ...address,
+    return transaction(async (session) => {
+      const book = await getBook(customerId, session);
+      requireVersion(etag, book?.__v ?? 0);
+      if (!book) {
+        const created = await operation(null);
+        const now = new Date();
+        const firstBook = new model({
+          customerId,
+          addresses: created.addresses.map((address) => ({
+            ...address,
+            createdAt: now,
+            updatedAt: now,
+          })),
+          defaultAddressId: created.defaultAddressId,
           createdAt: now,
           updatedAt: now,
-        })),
-        defaultAddressId: created.defaultAddressId,
-        createdAt: now,
-        updatedAt: now,
-        __v: 1,
-      });
-      await firstBook.validate();
-      try {
+          __v: 1,
+        });
+        await firstBook.validate();
         // Mongoose initializes __v to zero for inserts even when supplied.
-        // Insert the validated document atomically at version one so an
-        // initial If-Match: "0" can never mutate the newly created book.
-        await model.collection.insertOne(firstBook.toObject({ transform: false }));
+        // Insert at version one so the first successful mutation cannot be replayed.
+        await model.collection.insertOne(firstBook.toObject({ transform: false }), { session });
         return firstBook;
-      } catch (error) {
-        if (error?.code === 11000) throw conflict();
-        throw error;
       }
-    }
-    await operation(book);
-    // Every successful conditional mutation, including reselecting the default, advances __v.
-    book.updatedAt = new Date();
-    try {
-      await book.save();
-    } catch (error) {
+      await operation(book);
+      // Every successful conditional mutation, including reselecting the default, advances __v.
+      book.updatedAt = new Date();
+      await book.save({ session });
+      return book;
+    }).catch((error) => {
       if (error?.name === 'VersionError' || error?.code === 11000) throw conflict();
       throw error;
-    }
-    return book;
+    });
   }
   return {
     async list(customerId) {

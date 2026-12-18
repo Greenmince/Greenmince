@@ -48,6 +48,25 @@ import {
 import { createDeliveryService } from './modules/delivery/delivery.service.js';
 import { createCustomerCartRoutes } from './routes/cart/customerCart.routes.js';
 import { createCartService } from './modules/cart/cart.service.js';
+import { createCheckoutService } from './modules/orders/checkout.service.js';
+import {
+  createAdminPaymentPolicyRoutes,
+  createCustomerCheckoutRoutes,
+} from './routes/orders/checkout.routes.js';
+import { createAdminFulfillmentRoutes } from './routes/orders/fulfillment.routes.js';
+import { createFulfillmentLifecycleService } from './modules/orders/fulfillmentLifecycle.service.js';
+import { createFulfillmentOperationsService } from './modules/orders/fulfillmentOperations.service.js';
+import { createCancellationService } from './modules/orders/cancellation.service.js';
+import {
+  createAdministratorCancellationRoutes,
+  createCustomerCancellationRoutes,
+} from './routes/orders/cancellation.routes.js';
+import {
+  administratorCancellationPreviewSchema,
+  cancellationConfirmationSchema,
+  cancellationParamsSchema,
+  customerCancellationPreviewSchema,
+} from './validations/orders/cancellation.validation.js';
 
 const defaultConfiguration = validateEnvironment({});
 
@@ -64,6 +83,12 @@ export function createApp({
   deliveryService,
   addressService,
   distanceProvider,
+  checkoutService: suppliedCheckoutService,
+  fulfillmentLifecycleService: suppliedFulfillmentLifecycleService,
+  fulfillmentOperationsService: suppliedFulfillmentOperationsService,
+  cancellationService: suppliedCancellationService,
+  onlineProviderReady = false,
+  financialConfiguration,
 } = {}) {
   const app = express();
   const appLogger =
@@ -134,7 +159,26 @@ export function createApp({
       addressesService: customerAddressesService,
       deliveryService: deliveryDataService,
     });
+  const checkoutService =
+    suppliedCheckoutService ??
+    createCheckoutService({
+      cartService,
+      deliveryService: deliveryDataService,
+      onlineProviderReady,
+      ...(financialConfiguration ? { financialConfiguration } : {}),
+    });
   const capacityLimitsService = createCapacityLimitsService();
+  const fulfillmentLifecycleService =
+    suppliedFulfillmentLifecycleService ?? createFulfillmentLifecycleService();
+  const fulfillmentOperationsService =
+    suppliedFulfillmentOperationsService ?? createFulfillmentOperationsService();
+  const cancellationService = suppliedCancellationService ?? createCancellationService();
+  const cancellationSchemas = {
+    params: cancellationParamsSchema,
+    customerPreview: customerCancellationPreviewSchema,
+    administratorPreview: administratorCancellationPreviewSchema,
+    confirmation: cancellationConfirmationSchema,
+  };
   app.use(
     '/api/v1/catalog',
     createPublicCatalogRoutes({
@@ -179,6 +223,34 @@ export function createApp({
       createCustomerAddressesRoutes({ configuration, service: customerAddressesService }),
     );
     app.use('/api/v1', createCustomerCartRoutes({ configuration, service: cartService }));
+    app.use('/api/v1', createCustomerCheckoutRoutes({ configuration, service: checkoutService }));
+    app.use(
+      '/api/v1/admin/payment-policy',
+      createAdminPaymentPolicyRoutes({ configuration, service: checkoutService }),
+    );
+    app.use(
+      '/api/v1/admin/fulfillments',
+      createAdminFulfillmentRoutes({
+        configuration,
+        service: { ...fulfillmentLifecycleService, ...fulfillmentOperationsService },
+      }),
+    );
+    app.use(
+      '/api/v1',
+      createCustomerCancellationRoutes({
+        configuration,
+        service: cancellationService,
+        schemas: cancellationSchemas,
+      }),
+    );
+    app.use(
+      '/api/v1/admin/orders',
+      createAdministratorCancellationRoutes({
+        configuration,
+        service: cancellationService,
+        schemas: cancellationSchemas,
+      }),
+    );
     app.use(
       '/api/v1',
       createCustomerDeliveryEstimateRoutes({ configuration, service: deliveryDataService }),

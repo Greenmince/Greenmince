@@ -66,6 +66,7 @@ const deliveryConfigurationSchema = new Schema(
     },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    checkoutFence: { type: Number, required: true, default: 0, validate: Number.isSafeInteger },
   },
   {
     collection: 'delivery_configurations',

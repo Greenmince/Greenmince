@@ -400,7 +400,14 @@ export function createWeeklyPackagesService({
       if (input.bookingSunday !== week.bookingSunday)
         throw fail('Requested delivery week is stale.', 409, 'STALE_DELIVERY_WEEK');
       const expected = week.deliveryDates;
-      if (input.selections.some((item) => !expected.includes(item.deliveryDate)))
+      const selectedDates = Array.isArray(input.selections)
+        ? input.selections.map((item) => item.deliveryDate)
+        : [];
+      if (
+        selectedDates.length !== expected.length ||
+        new Set(selectedDates).size !== expected.length ||
+        expected.some((deliveryDate) => !selectedDates.includes(deliveryDate))
+      )
         throw fail(
           'Selections must cover the requested Monday-Friday week.',
           400,

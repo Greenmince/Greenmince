@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../../src/app.js';
 import AuditLog from '../../../src/models/AuditLog.js';
 import AuthSession from '../../../src/models/auth/AuthSession.js';
@@ -17,6 +17,12 @@ import WeeklyMealPackage from '../../../src/models/WeeklyMealPackage.js';
 import SpecialDay from '../../../src/models/SpecialDay.js';
 import ComboOffer from '../../../src/models/ComboOffer.js';
 import VariantCapacityLimit from '../../../src/models/VariantCapacityLimit.js';
+import CapacityAuthority from '../../../src/models/CapacityAuthority.js';
+import {
+  CapacityAllocation,
+  CapacityAllocationEvent,
+} from '../../../src/models/CapacityAllocation.js';
+import { createCapacityAllocationService } from '../../../src/modules/orders/capacityAllocation.service.js';
 import User from '../../../src/models/User.js';
 import { createSchedulingAdminService } from '../../../src/modules/scheduling/schedulingAdmin.service.js';
 import { createSchedulingPublicService } from '../../../src/modules/scheduling/schedulingPublic.service.js';
@@ -71,6 +77,9 @@ const testModels = [
   SpecialDay,
   ComboOffer,
   VariantCapacityLimit,
+  CapacityAuthority,
+  CapacityAllocation,
+  CapacityAllocationEvent,
   User,
 ];
 const adminService = createSchedulingAdminService();
@@ -224,6 +233,7 @@ suite('administrator scheduling on isolated replica set', () => {
     await clearTestDatabase();
     await Promise.all(testModels.map((model) => model.createIndexes()));
   });
+  afterEach(() => vi.useRealTimers());
   afterAll(async () => {
     if (mongoose.connection.readyState === 1) await clearTestDatabase();
     await disconnectTestDatabase();
@@ -543,10 +553,50 @@ suite('administrator scheduling on isolated replica set', () => {
       deliveryDate,
       maxQuantity: 50,
     };
+    const demandService = createCapacityAllocationService();
+    const demand = await demandService.prepareAuthorities([
+      {
+        productId: capBody.productId,
+        variantId: capBody.variantId,
+        deliveryDate,
+        quantity: 60,
+      },
+    ]);
+    await withCatalogTransaction((session) =>
+      demandService.consumeInTransaction({
+        session,
+        orderId: randomUUID(),
+        operationId: randomUUID(),
+        inputDemand: demand,
+      }),
+    );
     const noCsrf = await adminCall(agent, admin, 'post', capPath, { csrf: false }).send(capBody);
     expect(noCsrf.status).toBe(403);
-    const cap = await adminCall(agent, admin, 'post', capPath).send(capBody);
+    const unconfirmed = await adminCall(agent, admin, 'post', capPath).send(capBody);
+    expect(unconfirmed.status).toBe(409);
+    expect(unconfirmed.body.code).toBe('CAPACITY_OVERALLOCATION_CONFIRMATION_REQUIRED');
+    const demandResponse = await adminCall(agent, admin, 'get', `${capPath}/demand`).query({
+      productId: capBody.productId,
+      variantId: capBody.variantId,
+      deliveryDate,
+    });
+    expect(demandResponse.status).toBe(200);
+    expect(demandResponse.body.data).toMatchObject({
+      demandQuantity: 60,
+      capacityAuthorityVersion: expect.any(Number),
+    });
+    const cap = await adminCall(agent, admin, 'post', capPath).send({
+      ...capBody,
+      confirmOverallocated: true,
+      capacityAuthorityVersion: demandResponse.body.data.capacityAuthorityVersion,
+    });
     expect(cap.status).toBe(201);
+    expect(cap.body.data).toMatchObject({
+      demandQuantity: 60,
+      overallocated: true,
+      overallocatedQuantity: 10,
+      remainingCapacity: 0,
+    });
     const comboMenu = await adminService.createMenuDraft({
       input: {
         kind: 'date',
@@ -593,7 +643,11 @@ suite('administrator scheduling on isolated replica set', () => {
       {
         version: 0,
       },
-    ).send({ maxQuantity: 1 });
+    ).send({
+      maxQuantity: 1,
+      confirmOverallocated: true,
+      capacityAuthorityVersion: cap.body.data.capacityAuthorityVersion,
+    });
     expect(impossibleComboCap.status).toBe(200);
     const quantityImpossible = await request(testApp())
       .get(`/api/v1/combo-offers/${active.body.data.id}/availability`)
@@ -637,6 +691,11 @@ suite('administrator scheduling on isolated replica set', () => {
       version: 1,
     }).send({ state: 'disabled' });
     expect(disabled.status).toBe(200);
+    expect(disabled.body.data).toMatchObject({
+      demandQuantity: 60,
+      state: 'disabled',
+      remainingCapacity: null,
+    });
     const staleCap = await adminCall(agent, admin, 'patch', `${capPath}/${cap.body.data.id}`, {
       version: 0,
     }).send({ maxQuantity: 75 });
@@ -650,6 +709,16 @@ suite('administrator scheduling on isolated replica set', () => {
       capacityDate: deliveryDate,
     });
     expect(noLongerLimited.variants[0].limitedOrders).toBe(false);
+    const reenabled = await adminCall(agent, admin, 'patch', `${capPath}/${cap.body.data.id}`, {
+      version: 2,
+    }).send({ state: 'enabled' });
+    expect(reenabled.status).toBe(200);
+    expect(reenabled.body.data).toMatchObject({
+      demandQuantity: 60,
+      state: 'enabled',
+      overallocated: true,
+      remainingCapacity: 0,
+    });
 
     const capacityService = createCapacityLimitsService();
     await expect(
@@ -1891,6 +1960,8 @@ suite('administrator scheduling on isolated replica set', () => {
   });
 
   it('serves public status, effective next-day meals, catalog visibility and advisory variant availability without authentication', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-16T06:30:00.000Z'));
     const actor = new mongoose.Types.ObjectId();
     const { product, variantId } = await makeMealProduct(actor);
     const deliveryDate = getNextBusinessDate(new Date());

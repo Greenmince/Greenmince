@@ -53,9 +53,10 @@ export async function fenceCatalogReferences({
   ingredientIds = [],
   requireActiveCategoryIds = [],
   requireActiveIngredientIds = [],
+  incrementHierarchyVersion = true,
   session,
 }) {
-  if (categoryIds.length || requireActiveCategoryIds.length) {
+  if (incrementHierarchyVersion && (categoryIds.length || requireActiveCategoryIds.length)) {
     await fenceCategoryHierarchy(session);
   }
   const requiredCategories = new Set(requireActiveCategoryIds.map(String));

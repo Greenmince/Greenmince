@@ -16,6 +16,7 @@ import {
   capacityUpdateSchema,
   capacityIdParamsSchema,
   capacityListQuerySchema,
+  capacityDemandQuerySchema,
   validateCombo,
 } from '../../validations/combos/combos.validation.js';
 import { requireSchedulingIfMatch } from '../../validations/scheduling/scheduling.validation.js';
@@ -76,6 +77,7 @@ export function createAdminCapacityLimitRoutes({ configuration, service } = {}) 
   };
   const mutation = [admin, ...auth.csrf('session')];
   router.get('/', admin, validateCombo(capacityListQuerySchema, 'query'), ctl.list);
+  router.get('/demand', admin, validateCombo(capacityDemandQuerySchema, 'query'), ctl.demand);
   router.post('/', ...mutation, validateCombo(capacityCreateSchema), ctl.create);
   router.get('/:limitId', admin, validateCombo(capacityIdParamsSchema, 'params'), ctl.get);
   router.patch(

@@ -75,3 +75,13 @@ Do not invent ordinary COD, exact delivery charges or serviceability boundaries,
 # Step 23.3 implementation status: Combo Offers use existing products/variants, independent configured prices and common next-day slot evaluation. Variant/date capacity is sparse audited configuration only; no capacity is consumed or represented as remaining stock. Step 23.2 persisted regression gaps were added for large Special Day batches, event audit/concurrency, seasonal paths, weekly seasonal completeness and package index replacement. See `05-combos-and-capacity-configuration-architecture.md`; remaining scenario gaps are recorded there for Step 23.4.
 
 # Step 23.4 final integration status: The Combo Offer pagination correctness defect and Special Day product-reference lookup/error-status defects were corrected. Final public discovery uses bounded keyset scans, exact totals and safe structural filtering. The persisted cross-module route scenario and full backend coverage suite pass: 367 tests across 37 files. Current coverage is 83.78% statements, 74.95% branches, 90.02% functions and 86.27% lines. The remaining coverage shortfalls and untested matrix cases are listed in `05-combos-and-capacity-configuration-architecture.md`. No Step 24 work has started.
+
+## Superseding owner decision — payment model
+
+Greenmince permanently accepts online-prepaid advance bookings only. Historical Step 26 references to COD or ordinary delivery collection are superseded. Full payment verification is required before purchase acceptance; online provider readiness must fail closed. Razorpay, webhooks and external refunds remain deferred until the approved later frontend and provider stages. Purchase expiry and reservation release remain in Step 26.5.
+
+## Online-only checkout regression note
+
+Weekly package eligibility no longer excludes COD because all new purchases use online prepayment. Existing package configuration, date completeness, scheduling windows, capacity attribution and accepted snapshot behavior remain in place. The final guarded backend regression passed 645 tests across 50 files with zero failures/skips in 1,828.21 seconds; aggregate statements/branches/functions/lines coverage was 85.36/78.10/91.02/87.35%. Remote CI was not run, and no scheduling quantity limit was changed.
+
+Final regression update: after adding the concurrent financial-resolution race, the guarded suite passed 646 tests across 50 files with zero failures/skips in 1,865.31 seconds. Aggregate statements/branches/functions/lines coverage was 85.37/78.11/91.02/87.36%. This supersedes the earlier 645-test result above.

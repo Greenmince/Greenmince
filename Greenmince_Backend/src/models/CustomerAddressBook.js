@@ -27,6 +27,7 @@ const customerAddressBookSchema = new Schema(
     customerId: { type: Schema.Types.ObjectId, required: true, immutable: true, ref: 'User' },
     addresses: { type: [addressSchema], default: [], validate: (value) => value.length <= 5 },
     defaultAddressId: { type: String, default: null },
+    checkoutFence: { type: Number, required: true, default: 0, validate: Number.isSafeInteger },
   },
   {
     timestamps: true,
