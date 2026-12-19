@@ -3,7 +3,7 @@ import PurchaseSnapshotBucket from '../../../src/models/PurchaseSnapshotBucket.j
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../../src/app.js';
 import Cart, { CART_MAX_LINE_DATA_BYTES } from '../../../src/models/Cart.js';
 import Category from '../../../src/models/Category.js';
@@ -51,6 +51,7 @@ import { createWeeklyPackagesService } from '../../../src/modules/weeklyPackages
 import { createComboOffersService } from '../../../src/modules/combos/comboOffers.service.js';
 import { createCartService } from '../../../src/modules/cart/cart.service.js';
 import { createCheckoutService } from '../../../src/modules/orders/checkout.service.js';
+import { createReservationExpiryRunner } from '../../../src/modules/orders/reservationExpiryRunner.js';
 import { createFulfillmentLifecycleService } from '../../../src/modules/orders/fulfillmentLifecycle.service.js';
 import { createFulfillmentOperationsService } from '../../../src/modules/orders/fulfillmentOperations.service.js';
 import { createAdminFulfillmentsService } from '../../../src/modules/orders/adminFulfillments.service.js';
@@ -5721,6 +5722,14 @@ suite('real persisted cart business integration', () => {
       payment.paymentId,
       randomUUID(),
     );
+    const runner = createReservationExpiryRunner({
+      processDuePurchases: checkoutService.processDuePurchases,
+      scheduleTimeout: () => ({ unref() {} }),
+      cancelTimeout: () => {},
+      logger: { info() {}, error() {} },
+    });
+    runner.start();
+    await runner.stop();
     expect(await Order.countDocuments({ activeCustomerId: customer.user._id })).toBe(1);
     expect(await Order.findOne({ orderId: pending.orderId }).lean()).toMatchObject({
       status: 'pending_payment',
@@ -5746,6 +5755,68 @@ suite('real persisted cart business integration', () => {
       purchase: { orderId: pending.orderId, outcome: 'reconciliation_required' },
     });
     expect(await Order.countDocuments()).toBe(1);
+  }, 30_000);
+
+  it('runs authoritative expiry processing on schedule and releases capacity only once', async () => {
+    await checkoutService.updatePaymentPolicy(
+      { expectedVersion: 0, onlineEnabled: true },
+      admin.user._id,
+      'runner-expiry-payment-policy-0001',
+    );
+    const { confirmation } = await readyDailyReview('online');
+    const pending = await checkoutService.submit(
+      customer.user._id,
+      randomUUID().replaceAll('-', ''),
+      confirmation,
+    );
+    const allocation = await CapacityAllocation.findOne({ orderId: pending.orderId }).lean();
+    clock = allocation.reservationExpiresAt;
+
+    let releaseScheduled;
+    const scheduledCycle = new Promise((resolve) => {
+      releaseScheduled = resolve;
+    });
+    let timerCallback;
+    const processDuePurchases = vi.fn(checkoutService.processDuePurchases);
+    const runner = createReservationExpiryRunner({
+      processDuePurchases,
+      scheduleTimeout: (callback) => {
+        timerCallback = callback;
+        releaseScheduled();
+        return { unref() {} };
+      },
+      cancelTimeout: () => {},
+      logger: { info() {}, error() {} },
+    });
+
+    runner.start();
+    await scheduledCycle;
+    timerCallback();
+    await runner.stop();
+
+    expect(processDuePurchases).toHaveBeenCalledTimes(2);
+    expect(processDuePurchases).toHaveBeenNthCalledWith(1, { batchSize: 100 });
+    expect(processDuePurchases).toHaveBeenNthCalledWith(2, { batchSize: 100 });
+    expect(await Order.findOne({ orderId: pending.orderId }).lean()).toMatchObject({
+      status: 'expired',
+      paymentState: 'failed',
+    });
+    expect(await CapacityAllocation.findOne({ orderId: pending.orderId }).lean()).toMatchObject({
+      reservedQuantity: 0,
+      releasedQuantity: allocation.demandQuantity,
+    });
+    expect(
+      await CapacityAllocationEvent.countDocuments({
+        orderId: pending.orderId,
+        eventType: 'reservation_expired',
+      }),
+    ).toBe(1);
+    expect(
+      await PurchaseEvent.countDocuments({
+        orderId: pending.orderId,
+        eventType: 'purchase_expired',
+      }),
+    ).toBe(1);
   }, 30_000);
 
   it('blocks mutations of protected selections but permits unrelated cart changes', async () => {
