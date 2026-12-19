@@ -59,6 +59,8 @@ import { createFulfillmentOperationsService } from './modules/orders/fulfillment
 import { createAdminFulfillmentsService } from './modules/orders/adminFulfillments.service.js';
 import { createAdminOrdersService } from './modules/orders/adminOrders.service.js';
 import { createAdminOrdersRoutes } from './routes/orders/adminOrders.routes.js';
+import { createAdminKitchenRoutes } from './routes/orders/adminKitchen.routes.js';
+import { createAdminKitchenService } from './modules/orders/adminKitchen.service.js';
 import { createCancellationService } from './modules/orders/cancellation.service.js';
 import {
   createAdministratorCancellationRoutes,
@@ -176,6 +178,7 @@ export function createApp({
   const fulfillmentOperationsService =
     suppliedFulfillmentOperationsService ?? createFulfillmentOperationsService();
   const adminFulfillmentsService = createAdminFulfillmentsService();
+  const adminKitchenService = createAdminKitchenService();
   const cancellationService = suppliedCancellationService ?? createCancellationService();
   const adminOrdersService = createAdminOrdersService();
   const cancellationSchemas = {
@@ -255,6 +258,10 @@ export function createApp({
     app.use(
       '/api/v1/admin/orders',
       createAdminOrdersRoutes({ configuration, service: adminOrdersService }),
+    );
+    app.use(
+      '/api/v1/admin/kitchen',
+      createAdminKitchenRoutes({ configuration, service: adminKitchenService }),
     );
     app.use(
       '/api/v1/admin/orders',

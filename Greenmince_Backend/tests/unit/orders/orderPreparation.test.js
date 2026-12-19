@@ -13,7 +13,7 @@ import {
 } from '../../../src/constants/order.constants.js';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   capacitySourcesForFulfillments,
   expandProductionDemand,
@@ -23,6 +23,11 @@ import {
   deriveParentOrderStatus,
   parentOrderStatusLabel,
 } from '../../../src/modules/orders/orderPersistence.service.js';
+import {
+  assertPurchaseItemSnapshotMatchesProduct,
+  expandPurchaseSnapshots,
+} from '../../../src/modules/orders/purchaseSnapshots.js';
+import { digestCartValue } from '../../../src/utils/cart/cartSelection.js';
 
 const productId = new mongoose.Types.ObjectId();
 const ingredientId = new mongoose.Types.ObjectId();
@@ -126,6 +131,24 @@ describe('order preparation and production demand', () => {
       ),
       taxTreatment: 'configured',
     });
+    const preparedItem = prepared.fulfillments[0].items[0];
+    expect(preparedItem).not.toHaveProperty('dietaryClassification');
+    expect(() => assertPurchaseItemSnapshotMatchesProduct(product, preparedItem)).not.toThrow();
+    expect(() =>
+      assertPurchaseItemSnapshotMatchesProduct(product, {
+        ...preparedItem,
+        variantName: 'Conflicting historical label',
+      }),
+    ).toThrow(expect.objectContaining({ code: 'PURCHASE_SNAPSHOT_INCONSISTENT', statusCode: 409 }));
+    expect(() =>
+      assertPurchaseItemSnapshotMatchesProduct(product, {
+        ...preparedItem,
+        ingredients: preparedItem.ingredients.map((ingredient) => ({
+          ...ingredient,
+          totalQuantityBaseUnits: ingredient.totalQuantityBaseUnits + 1,
+        })),
+      }),
+    ).toThrow(expect.objectContaining({ code: 'PURCHASE_SNAPSHOT_INCONSISTENT', statusCode: 409 }));
     expect(prepared.fulfillments).toHaveLength(5);
     expect(prepared.fulfillments.map((item) => item.suffix)).toEqual([
       'F01',
@@ -346,6 +369,114 @@ describe('order preparation and production demand', () => {
 });
 
 describe('bounded purchase composition storage', () => {
+  it('resolves a valid requested weekly date from a larger bucket-backed purchase and rejects bad selected refs', async () => {
+    const orderId = randomUUID();
+    const customerId = new mongoose.Types.ObjectId();
+    const lineId = randomUUID();
+    const compositionKey = digestCartValue(product);
+    const productRef = `0.${digestCartValue({ orderId, compositionKey })}`;
+    const order = {
+      orderId,
+      customerId,
+      termsSnapshot: {
+        compositionVersion: 2,
+        lines: [
+          {
+            lineId,
+            type: 'weekly',
+            quantity: 2,
+            selections: dates.map((deliveryDate) => ({
+              deliveryDate,
+              slot: 'morning',
+              unitsPerOffer: 1,
+              productRef,
+            })),
+          },
+        ],
+      },
+    };
+    const fulfillment = {
+      orderId,
+      customerId,
+      compositionVersion: 2,
+      deliveryDate: dates[0],
+      slot: 'morning',
+      items: [
+        {
+          productId,
+          variantId,
+          productRef,
+          compositionKey,
+          quantity: 2,
+          sources: [{ lineId, offerType: 'weekly', units: 2 }],
+        },
+      ],
+    };
+    const query = {
+      sort: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
+      session: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue([{ orderId, customerId, bucket: 0, products: [product] }]),
+    };
+    const find = vi.spyOn(PurchaseSnapshotBucket, 'find').mockReturnValue(query);
+    try {
+      await expect(expandPurchaseSnapshots(order, [fulfillment], null)).rejects.toMatchObject({
+        code: 'PURCHASE_SNAPSHOT_INCONSISTENT',
+        statusCode: 409,
+      });
+      const expanded = await expandPurchaseSnapshots(order, [fulfillment], null, {
+        allowPartialFulfillments: true,
+        deliveryDateRange: { from: dates[0], to: dates[0] },
+      });
+      expect(expanded.fulfillments[0].items[0]).toMatchObject({
+        productName: product.productName,
+        dietaryClassification: product.dietaryClassification,
+        quantity: 2,
+      });
+      await expect(
+        expandPurchaseSnapshots(
+          order,
+          [
+            {
+              ...fulfillment,
+              items: [{ ...fulfillment.items[0], productRef: `0.${'f'.repeat(64)}` }],
+            },
+          ],
+          null,
+          {
+            allowPartialFulfillments: true,
+            deliveryDateRange: { from: dates[0], to: dates[0] },
+          },
+        ),
+      ).rejects.toMatchObject({ code: 'PURCHASE_SNAPSHOT_INCONSISTENT', statusCode: 409 });
+      query.lean.mockResolvedValue([
+        {
+          orderId,
+          customerId,
+          bucket: 0,
+          products: [
+            product,
+            { ...product, productId: new mongoose.Types.ObjectId(), variantId: randomUUID() },
+          ],
+        },
+      ]);
+      await expect(
+        expandPurchaseSnapshots(order, [fulfillment], null, {
+          allowPartialFulfillments: true,
+          deliveryDateRange: { from: dates[0], to: dates[0] },
+        }),
+      ).rejects.toMatchObject({ code: 'PURCHASE_SNAPSHOT_INCONSISTENT', statusCode: 409 });
+      await expect(
+        expandPurchaseSnapshots(order, [], null, {
+          allowPartialFulfillments: true,
+          deliveryDateRange: { from: dates[0], to: dates[0] },
+        }),
+      ).rejects.toMatchObject({ code: 'PURCHASE_SNAPSHOT_INCONSISTENT', statusCode: 409 });
+    } finally {
+      find.mockRestore();
+    }
+  });
+
   it('bounds independent maximum UTF-8 fields and cardinalities with BSON serialization', async () => {
     const id = randomUUID();
     const oid = new mongoose.Types.ObjectId();

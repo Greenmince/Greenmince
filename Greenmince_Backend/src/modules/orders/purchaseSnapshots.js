@@ -24,7 +24,7 @@ const inconsistent = () =>
     'PURCHASE_SNAPSHOT_INCONSISTENT',
   );
 const productDigest = (orderId, compositionKey) => digestCartValue({ orderId, compositionKey });
-const descriptiveFields = [
+const persistedDescriptiveFields = [
   'productName',
   'variantName',
   'sellingAmount',
@@ -33,6 +33,7 @@ const descriptiveFields = [
   'sellingBaseUnit',
   'compositionRevision',
 ];
+const expandedDescriptiveFields = [...persistedDescriptiveFields, 'dietaryClassification'];
 const sourceKey = (lineId, componentId, date, slot) =>
   [lineId, componentId ?? '', date, slot].join(':');
 
@@ -46,7 +47,7 @@ function mapProducts(lines, transform) {
     )
       throw inconsistent();
     const apply = (row, date, slot, units) =>
-      transform(row, sourceKey(line.lineId, row.componentId, date, slot), units, line.type);
+      transform(row, sourceKey(line.lineId, row.componentId, date, slot), units, line.type, date);
     if (line.type === 'daily') return apply(line, line.deliveryDate, line.slot, line.quantity);
     if (line.type === 'weekly')
       return {
@@ -108,6 +109,15 @@ function operationalIngredients(product, quantity) {
   }));
 }
 
+export function assertPurchaseItemSnapshotMatchesProduct(product, item) {
+  if (
+    persistedDescriptiveFields.some((field) => product[field] !== item[field]) ||
+    digestCartValue(operationalIngredients(product, item.quantity)) !==
+      digestCartValue(item.ingredients)
+  )
+    throw inconsistent();
+}
+
 // Keep commercial prices and operational source quantities in their original documents.
 async function storePurchaseSnapshots(session, order, groups) {
   const byDigest = new Map();
@@ -133,12 +143,7 @@ async function storePurchaseSnapshots(session, order, groups) {
     compositionVersion: 2,
     items: group.items.map((item) => {
       const { product, ref } = sourceBinding(bindings, group, item);
-      if (
-        descriptiveFields.some((field) => product[field] !== item[field]) ||
-        digestCartValue(operationalIngredients(product, item.quantity)) !==
-          digestCartValue(item.ingredients)
-      )
-        throw inconsistent();
+      assertPurchaseItemSnapshotMatchesProduct(product, item);
       const { productId, variantId, quantity, sources, compositionKey } = item;
       return { productId, variantId, quantity, sources, compositionKey, productRef: ref };
     }),
@@ -212,14 +217,22 @@ export async function persistPurchaseDocuments(
   return { order, fulfillments };
 }
 
-async function loadProducts(orderId, customerId, session, requested) {
+async function loadProducts(orderId, customerId, session, requested, suppliedBuckets) {
   const filter = { orderId, customerId };
   if (requested) filter.bucket = { $in: requested };
-  const buckets = await PurchaseSnapshotBucket.find(filter)
-    .sort({ bucket: 1 })
-    .limit(MAX_SNAPSHOT_BUCKETS + 1)
-    .session(session ?? null)
-    .lean();
+  const buckets = suppliedBuckets
+    ? suppliedBuckets
+        .filter(
+          (bucket) =>
+            bucket.orderId === orderId && String(bucket.customerId) === String(customerId),
+        )
+        .filter((bucket) => !requested || requested.includes(bucket.bucket))
+        .sort((left, right) => left.bucket - right.bucket)
+    : await PurchaseSnapshotBucket.find(filter)
+        .sort({ bucket: 1 })
+        .limit(MAX_SNAPSHOT_BUCKETS + 1)
+        .session(session ?? null)
+        .lean();
   if (!buckets.length || buckets.length > MAX_SNAPSHOT_BUCKETS) throw inconsistent();
   const products = new Map();
   for (const [position, bucket] of buckets.entries()) {
@@ -248,7 +261,9 @@ function expandItem(item, product) {
   )
     throw inconsistent();
   const { productRef, ...rest } = item;
-  const details = Object.fromEntries(descriptiveFields.map((field) => [field, product[field]]));
+  const details = Object.fromEntries(
+    expandedDescriptiveFields.map((field) => [field, product[field]]),
+  );
   return { ...rest, ...details, ingredients: operationalIngredients(product, item.quantity) };
 }
 
@@ -311,7 +326,12 @@ export async function fulfillmentOperationView(group, session) {
 }
 
 // Internal reporting and integrity checks share the owned, indexed read. No catalog lookup.
-export async function expandPurchaseSnapshots(order, groups, session, { materialize = true } = {}) {
+export async function expandPurchaseSnapshots(
+  order,
+  groups,
+  session,
+  { materialize = true, snapshotBuckets, allowPartialFulfillments = false, deliveryDateRange } = {},
+) {
   if (
     groups.some(
       (group) =>
@@ -319,6 +339,13 @@ export async function expandPurchaseSnapshots(order, groups, session, { material
         String(group.customerId) !== String(order.customerId) ||
         group.compositionVersion !== order.termsSnapshot.compositionVersion,
     )
+  )
+    throw inconsistent();
+  if (
+    allowPartialFulfillments &&
+    (!deliveryDateRange?.from ||
+      !deliveryDateRange?.to ||
+      deliveryDateRange.from > deliveryDateRange.to)
   )
     throw inconsistent();
   if (order.termsSnapshot.compositionVersion === undefined) {
@@ -330,14 +357,20 @@ export async function expandPurchaseSnapshots(order, groups, session, { material
     return { lines: order.termsSnapshot.lines, fulfillments: groups };
   }
   if (order.termsSnapshot.compositionVersion !== 2) throw inconsistent();
-  const products = await loadProducts(order.orderId, order.customerId, session);
+  const products = await loadProducts(
+    order.orderId,
+    order.customerId,
+    session,
+    undefined,
+    snapshotBuckets,
+  );
   const bindings = new Map();
   const used = new Set();
-  const lines = mapProducts(order.termsSnapshot.lines, (row, key, units, type) => {
+  const lines = mapProducts(order.termsSnapshot.lines, (row, key, units, type, deliveryDate) => {
     const { productRef: ref, ...rest } = row;
     const { product, compositionKey } = products.get(ref) ?? {};
     if (!product || row.product || bindings.has(key)) throw inconsistent();
-    bindings.set(key, { ref, product, units, type, compositionKey });
+    bindings.set(key, { ref, product, units, type, compositionKey, deliveryDate });
     used.add(ref);
     return materialize ? { ...rest, product } : row;
   });
@@ -349,6 +382,17 @@ export async function expandPurchaseSnapshots(order, groups, session, { material
       return materialize ? expandItem(item, product) : item;
     }),
   }));
-  if (bindings.size || used.size !== products.size) throw inconsistent();
+  const unfulfilledInRange =
+    allowPartialFulfillments &&
+    [...bindings.values()].some(
+      ({ deliveryDate }) =>
+        deliveryDate >= deliveryDateRange.from && deliveryDate <= deliveryDateRange.to,
+    );
+  if (
+    used.size !== products.size ||
+    unfulfilledInRange ||
+    (!allowPartialFulfillments && bindings.size)
+  )
+    throw inconsistent();
   return { lines, fulfillments };
 }
