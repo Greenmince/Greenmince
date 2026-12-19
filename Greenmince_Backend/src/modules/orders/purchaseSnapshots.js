@@ -24,7 +24,7 @@ const inconsistent = () =>
     'PURCHASE_SNAPSHOT_INCONSISTENT',
   );
 const productDigest = (orderId, compositionKey) => digestCartValue({ orderId, compositionKey });
-const descriptiveFields = [
+const persistedDescriptiveFields = [
   'productName',
   'variantName',
   'sellingAmount',
@@ -32,8 +32,8 @@ const descriptiveFields = [
   'sellingBaseQuantity',
   'sellingBaseUnit',
   'compositionRevision',
-  'dietaryClassification',
 ];
+const expandedDescriptiveFields = [...persistedDescriptiveFields, 'dietaryClassification'];
 const sourceKey = (lineId, componentId, date, slot) =>
   [lineId, componentId ?? '', date, slot].join(':');
 
@@ -47,7 +47,7 @@ function mapProducts(lines, transform) {
     )
       throw inconsistent();
     const apply = (row, date, slot, units) =>
-      transform(row, sourceKey(line.lineId, row.componentId, date, slot), units, line.type);
+      transform(row, sourceKey(line.lineId, row.componentId, date, slot), units, line.type, date);
     if (line.type === 'daily') return apply(line, line.deliveryDate, line.slot, line.quantity);
     if (line.type === 'weekly')
       return {
@@ -109,6 +109,15 @@ function operationalIngredients(product, quantity) {
   }));
 }
 
+export function assertPurchaseItemSnapshotMatchesProduct(product, item) {
+  if (
+    persistedDescriptiveFields.some((field) => product[field] !== item[field]) ||
+    digestCartValue(operationalIngredients(product, item.quantity)) !==
+      digestCartValue(item.ingredients)
+  )
+    throw inconsistent();
+}
+
 // Keep commercial prices and operational source quantities in their original documents.
 async function storePurchaseSnapshots(session, order, groups) {
   const byDigest = new Map();
@@ -134,12 +143,7 @@ async function storePurchaseSnapshots(session, order, groups) {
     compositionVersion: 2,
     items: group.items.map((item) => {
       const { product, ref } = sourceBinding(bindings, group, item);
-      if (
-        descriptiveFields.some((field) => product[field] !== item[field]) ||
-        digestCartValue(operationalIngredients(product, item.quantity)) !==
-          digestCartValue(item.ingredients)
-      )
-        throw inconsistent();
+      assertPurchaseItemSnapshotMatchesProduct(product, item);
       const { productId, variantId, quantity, sources, compositionKey } = item;
       return { productId, variantId, quantity, sources, compositionKey, productRef: ref };
     }),
@@ -257,7 +261,9 @@ function expandItem(item, product) {
   )
     throw inconsistent();
   const { productRef, ...rest } = item;
-  const details = Object.fromEntries(descriptiveFields.map((field) => [field, product[field]]));
+  const details = Object.fromEntries(
+    expandedDescriptiveFields.map((field) => [field, product[field]]),
+  );
   return { ...rest, ...details, ingredients: operationalIngredients(product, item.quantity) };
 }
 
@@ -324,7 +330,7 @@ export async function expandPurchaseSnapshots(
   order,
   groups,
   session,
-  { materialize = true, snapshotBuckets } = {},
+  { materialize = true, snapshotBuckets, allowPartialFulfillments = false, deliveryDateRange } = {},
 ) {
   if (
     groups.some(
@@ -333,6 +339,13 @@ export async function expandPurchaseSnapshots(
         String(group.customerId) !== String(order.customerId) ||
         group.compositionVersion !== order.termsSnapshot.compositionVersion,
     )
+  )
+    throw inconsistent();
+  if (
+    allowPartialFulfillments &&
+    (!deliveryDateRange?.from ||
+      !deliveryDateRange?.to ||
+      deliveryDateRange.from > deliveryDateRange.to)
   )
     throw inconsistent();
   if (order.termsSnapshot.compositionVersion === undefined) {
@@ -353,11 +366,11 @@ export async function expandPurchaseSnapshots(
   );
   const bindings = new Map();
   const used = new Set();
-  const lines = mapProducts(order.termsSnapshot.lines, (row, key, units, type) => {
+  const lines = mapProducts(order.termsSnapshot.lines, (row, key, units, type, deliveryDate) => {
     const { productRef: ref, ...rest } = row;
     const { product, compositionKey } = products.get(ref) ?? {};
     if (!product || row.product || bindings.has(key)) throw inconsistent();
-    bindings.set(key, { ref, product, units, type, compositionKey });
+    bindings.set(key, { ref, product, units, type, compositionKey, deliveryDate });
     used.add(ref);
     return materialize ? { ...rest, product } : row;
   });
@@ -369,6 +382,17 @@ export async function expandPurchaseSnapshots(
       return materialize ? expandItem(item, product) : item;
     }),
   }));
-  if (bindings.size || used.size !== products.size) throw inconsistent();
+  const unfulfilledInRange =
+    allowPartialFulfillments &&
+    [...bindings.values()].some(
+      ({ deliveryDate }) =>
+        deliveryDate >= deliveryDateRange.from && deliveryDate <= deliveryDateRange.to,
+    );
+  if (
+    used.size !== products.size ||
+    unfulfilledInRange ||
+    (!allowPartialFulfillments && bindings.size)
+  )
+    throw inconsistent();
   return { lines, fulfillments };
 }

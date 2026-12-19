@@ -719,6 +719,8 @@ export function createAdminKitchenService({
           const orderGroups = eligible.filter((row) => row.orderId === orderId);
           const expanded = await expandPurchaseSnapshots(order, orderGroups, session, {
             snapshotBuckets: buckets,
+            allowPartialFulfillments: true,
+            deliveryDateRange: range,
           });
           const lines = expanded.lines;
           validateCancellationReferences(orderId, lines, cancellations);
