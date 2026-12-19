@@ -342,6 +342,19 @@ const orderSchema = new Schema(
 );
 
 orderSchema.index({ customerId: 1, createdAt: -1, _id: -1 }, { name: 'orders_customer_page' });
+orderSchema.index({ createdAt: -1, orderId: -1 }, { name: 'orders_admin_created_keyset' });
+orderSchema.index(
+  { status: 1, paymentState: 1, createdAt: -1, orderId: -1 },
+  { name: 'orders_admin_state_created_keyset' },
+);
+orderSchema.index(
+  { 'termsSnapshot.customer.email': 1, createdAt: -1, orderId: -1 },
+  { name: 'orders_admin_customer_email_keyset' },
+);
+orderSchema.index(
+  { 'termsSnapshot.customer.mobile': 1, createdAt: -1, orderId: -1 },
+  { name: 'orders_admin_customer_mobile_keyset' },
+);
 orderSchema.index(
   { customerId: 1, createdAt: -1, orderId: -1 },
   { name: 'orders_customer_history_keyset' },

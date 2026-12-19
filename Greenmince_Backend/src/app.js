@@ -56,6 +56,9 @@ import {
 import { createAdminFulfillmentRoutes } from './routes/orders/fulfillment.routes.js';
 import { createFulfillmentLifecycleService } from './modules/orders/fulfillmentLifecycle.service.js';
 import { createFulfillmentOperationsService } from './modules/orders/fulfillmentOperations.service.js';
+import { createAdminFulfillmentsService } from './modules/orders/adminFulfillments.service.js';
+import { createAdminOrdersService } from './modules/orders/adminOrders.service.js';
+import { createAdminOrdersRoutes } from './routes/orders/adminOrders.routes.js';
 import { createCancellationService } from './modules/orders/cancellation.service.js';
 import {
   createAdministratorCancellationRoutes,
@@ -172,7 +175,9 @@ export function createApp({
     suppliedFulfillmentLifecycleService ?? createFulfillmentLifecycleService();
   const fulfillmentOperationsService =
     suppliedFulfillmentOperationsService ?? createFulfillmentOperationsService();
+  const adminFulfillmentsService = createAdminFulfillmentsService();
   const cancellationService = suppliedCancellationService ?? createCancellationService();
+  const adminOrdersService = createAdminOrdersService();
   const cancellationSchemas = {
     params: cancellationParamsSchema,
     customerPreview: customerCancellationPreviewSchema,
@@ -232,7 +237,11 @@ export function createApp({
       '/api/v1/admin/fulfillments',
       createAdminFulfillmentRoutes({
         configuration,
-        service: { ...fulfillmentLifecycleService, ...fulfillmentOperationsService },
+        service: {
+          ...fulfillmentLifecycleService,
+          ...fulfillmentOperationsService,
+          ...adminFulfillmentsService,
+        },
       }),
     );
     app.use(
@@ -242,6 +251,10 @@ export function createApp({
         service: cancellationService,
         schemas: cancellationSchemas,
       }),
+    );
+    app.use(
+      '/api/v1/admin/orders',
+      createAdminOrdersRoutes({ configuration, service: adminOrdersService }),
     );
     app.use(
       '/api/v1/admin/orders',

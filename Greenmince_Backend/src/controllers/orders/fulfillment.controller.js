@@ -63,5 +63,13 @@ export function createFulfillmentController({ service, schemas }) {
       );
       return sendSuccess(res, { message: 'Delivery financial resolution recorded', data });
     },
+    correctDeliveryDetails: async (req, res, next) => {
+      const params = parse(schemas.params, req.params, next);
+      if (!params) return;
+      const body = parse(schemas.deliveryDetailsCorrection, req.body, next);
+      if (!body) return;
+      const data = await service.correctDeliveryDetails({ ...params, ...body }, req.auth.user._id);
+      return sendSuccess(res, { message: 'Fulfillment delivery details corrected', data });
+    },
   };
 }

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createAuthMiddleware } from '../../middleware/auth/auth.middleware.js';
 import { createFulfillmentController } from '../../controllers/orders/fulfillment.controller.js';
+import { createAdminFulfillmentsController } from '../../controllers/orders/adminFulfillments.controller.js';
 import {
   fulfillmentParamsSchema,
   fulfillmentTransitionSchema,
@@ -9,6 +10,10 @@ import {
   deliveryRetrySchema,
   deliveryClosureSchema,
   deliveryFinancialResolutionSchema,
+  adminFulfillmentQuerySchema,
+  adminFulfillmentSummaryQuerySchema,
+  deliveryDetailsCorrectionSchema,
+  fulfillmentNumberParamsSchema,
 } from '../../validations/orders/fulfillment.validation.js';
 
 export function createAdminFulfillmentRoutes({ configuration, service }) {
@@ -24,6 +29,15 @@ export function createAdminFulfillmentRoutes({ configuration, service }) {
       deliveryRetry: deliveryRetrySchema,
       deliveryClosure: deliveryClosureSchema,
       deliveryFinancialResolution: deliveryFinancialResolutionSchema,
+      deliveryDetailsCorrection: deliveryDetailsCorrectionSchema,
+    },
+  });
+  const adminController = createAdminFulfillmentsController({
+    service,
+    schemas: {
+      query: adminFulfillmentQuerySchema,
+      summaryQuery: adminFulfillmentSummaryQuerySchema,
+      numberParams: fulfillmentNumberParamsSchema,
     },
   });
   const admin = (req, res, next) => {
@@ -31,6 +45,10 @@ export function createAdminFulfillmentRoutes({ configuration, service }) {
     return auth.admin(req, res, next);
   };
   const mutation = [admin, ...auth.csrf('session')];
+  router.get('/summary', admin, adminController.summary);
+  router.get('/by-number/:fulfillmentNumber', admin, adminController.byNumber);
+  router.get('/', admin, adminController.list);
+  router.patch('/:fulfillmentId/delivery-details', ...mutation, controller.correctDeliveryDetails);
   router.patch('/:fulfillmentId/status', ...mutation, controller.transition);
   router.post('/:fulfillmentId/production-commitment', ...mutation, controller.commitProduction);
   router.post('/:fulfillmentId/delivery-failures', ...mutation, controller.deliveryFailure);
