@@ -96,6 +96,7 @@ export function createApp({
   cancellationService: suppliedCancellationService,
   onlineProviderReady = false,
   financialConfiguration,
+  onCheckoutService,
 } = {}) {
   const app = express();
   const appLogger =
@@ -174,6 +175,7 @@ export function createApp({
       onlineProviderReady,
       ...(financialConfiguration ? { financialConfiguration } : {}),
     });
+  onCheckoutService?.(checkoutService);
   const capacityLimitsService = createCapacityLimitsService();
   const fulfillmentLifecycleService =
     suppliedFulfillmentLifecycleService ?? createFulfillmentLifecycleService();

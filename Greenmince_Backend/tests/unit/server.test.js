@@ -61,6 +61,43 @@ describe('server lifecycle', () => {
     expect(processRef.listenerCount('SIGTERM')).toBe(0);
   });
 
+  it('starts the expiry runner after listening and awaits it before database disconnect', async () => {
+    let finishRunner;
+    const runner = {
+      start: vi.fn(),
+      stop: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            finishRunner = resolve;
+          }),
+      ),
+    };
+    const processDuePurchases = vi.fn();
+    const { dependencies } = makeDependencies({
+      createApp: vi.fn(({ onCheckoutService }) => {
+        onCheckoutService({ processDuePurchases });
+        return {};
+      }),
+      createReservationExpiryRunner: vi.fn(() => runner),
+    });
+    const lifecycle = createServerLifecycle(dependencies);
+    const running = await lifecycle.start();
+
+    expect(dependencies.createReservationExpiryRunner).toHaveBeenCalledWith(
+      expect.objectContaining({
+        processDuePurchases,
+        logger: dependencies.createLogger.mock.results[0].value,
+      }),
+    );
+    expect(runner.start).toHaveBeenCalledOnce();
+    const stopping = running.shutdown();
+    expect(runner.stop).toHaveBeenCalledOnce();
+    expect(dependencies.disconnectDatabase).not.toHaveBeenCalled();
+    finishRunner();
+    await stopping;
+    expect(dependencies.disconnectDatabase).toHaveBeenCalledOnce();
+  });
+
   it('does not connect when startup configuration validation fails', async () => {
     const { dependencies, processRef } = makeDependencies({
       validateStartupEnvironment: vi.fn(() => {

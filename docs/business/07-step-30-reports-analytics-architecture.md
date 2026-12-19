@@ -13,7 +13,7 @@ Approved decisions recorded for Step 30:
 - **R30-07:** existing financial and operational authorities are preserved; unavailable amounts remain unknown.
 - **R30-08:** coverage targets remain 90% statements, 85% branches, 90% functions, and 90% lines; remaining numerical coverage work belongs to Step 32.
 
-Step 29 received owner-confirmed functional acceptance after PR #10 and its feature, pull request, and merged-main GitHub Actions checks passed. No exact final Step 29 numerical coverage or test inventory is asserted here. Step 27 live payments, statutory billing, and refunds remain deferred; Step 31 provider integrations remain partially deferred; Step 32 integration, performance, and numerical coverage review remain pending; AUD-26-04 remains open.
+Step 29 received owner-confirmed functional acceptance after PR #10 and its feature, pull request, and merged-main GitHub Actions checks passed. No exact final Step 29 numerical coverage or test inventory is asserted here. The project owner confirmed Step 30 was successfully merged through PR #11. The exact final corrected regression inventory, numerical coverage, and merged-main workflow result are not independently supplied and are not asserted here. Step 27 live payments, statutory billing, and refunds remain deferred; Step 31 provider integrations remain partially deferred; Step 32 integration, performance, and numerical coverage review remain pending; AUD-26-04 remains open.
 
 ## Step 30.2 API contracts
 
@@ -113,7 +113,7 @@ The 10-second setting is per database operation, not an end-to-end report deadli
 
 ## Verification and deferred work
 
-Focused reporting unit tests: **31 passed across four files**. Whole-backend ESLint and Prettier, changed-document formatting, integration syntax, `git diff --check`, `npm ls --depth=0`, and `npm audit --audit-level=high` passed; the audit reported zero vulnerabilities. Runtime registration is 177 handlers. Persisted integration scenarios are not run locally and await the existing guarded GitHub Actions workflow. Step 30 remains pending remote final regression acceptance.
+Focused reporting unit tests: **31 passed across four files**. Whole-backend ESLint and Prettier, changed-document formatting, integration syntax, `git diff --check`, `npm ls --depth=0`, and `npm audit --audit-level=high` passed; the audit reported zero vulnerabilities. Runtime registration is 177 handlers. Persisted integration scenarios are not run locally and were assigned to the guarded GitHub Actions workflow. Step 30 was later confirmed successfully merged by the owner through PR #11; no final corrected regression inventory, numerical coverage, or merged-main workflow result is asserted in this record.
 
 ### Run 42 focused failure correction
 

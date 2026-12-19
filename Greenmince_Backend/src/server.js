@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { connectDatabase, disconnectDatabase, isDatabaseConnected } from './config/database.js';
 import { loadEnvironment, validateStartupEnvironment } from './config/env.js';
 import { createLogger, getSafeErrorName } from './config/logger.js';
+import { createReservationExpiryRunner } from './modules/orders/reservationExpiryRunner.js';
 
 function listen(server, port) {
   return new Promise((resolveListen, rejectListen) => {
@@ -39,6 +40,7 @@ export function createServerLifecycle(overrides = {}) {
     isDatabaseConnected,
     createApp,
     createHttpServer: createServer,
+    createReservationExpiryRunner,
     processRef: process,
     setTimeout,
     clearTimeout,
@@ -55,6 +57,7 @@ export function createServerLifecycle(overrides = {}) {
   let logger;
   let configuration;
   let databaseAttempted = false;
+  let reservationExpiryRunner;
   let shutdownPromise;
   let signalHandlers = [];
 
@@ -69,6 +72,7 @@ export function createServerLifecycle(overrides = {}) {
     if (shutdownPromise) return shutdownPromise;
     state.shuttingDown = true;
     state.ready = false;
+    const expiryStop = reservationExpiryRunner?.stop() ?? Promise.resolve();
     shutdownPromise = (async () => {
       let timedOut = false;
       let timer;
@@ -88,6 +92,12 @@ export function createServerLifecycle(overrides = {}) {
           await closeServer();
         } catch (error) {
           cleanupError = error;
+        }
+
+        try {
+          await expiryStop;
+        } catch (error) {
+          cleanupError ??= error;
         }
 
         if (databaseAttempted) {
@@ -174,11 +184,19 @@ export function createServerLifecycle(overrides = {}) {
         startupReady: () => state.ready,
         shuttingDown: () => state.shuttingDown,
         logger,
+        onCheckoutService: (service) => {
+          if (typeof service?.processDuePurchases === 'function')
+            reservationExpiryRunner = dependencies.createReservationExpiryRunner({
+              processDuePurchases: service.processDuePurchases,
+              logger,
+            });
+        },
       });
       server = dependencies.createHttpServer(app);
       await listen(server, configuration.PORT);
       if (state.startupInterrupted || state.shuttingDown) throw new Error('Startup interrupted');
       state.ready = true;
+      reservationExpiryRunner?.start();
       logger.info(
         { event: 'server.started', port: configuration.PORT },
         'Greenmince backend started',
