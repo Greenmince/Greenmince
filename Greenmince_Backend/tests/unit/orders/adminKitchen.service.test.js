@@ -3,8 +3,44 @@ import { createHash } from 'node:crypto';
 import {
   createAdminKitchenService,
   formatIngredientQuantity,
+  itemCommitmentMap,
 } from '../../../src/modules/orders/adminKitchen.service.js';
 import { checkedMultiply } from '../../../src/modules/orders/orderCalculations.js';
+
+describe('capacity source reconciliation', () => {
+  it('accepts persisted allocation totals when they match fulfillment sources', () => {
+    const fulfillment = {
+      fulfillmentId: '00000000-0000-4000-8000-000000000001',
+      orderId: '00000000-0000-4000-8000-000000000002',
+      deliveryDate: '2026-12-21',
+      items: [{ productId: 'p1', variantId: 'v1', quantity: 10 }],
+    };
+    const source = {
+      fulfillmentId: fulfillment.fulfillmentId,
+      quantity: 10,
+      reservedQuantity: 0,
+      consumedQuantity: 10,
+      releasedQuantity: 0,
+      committedQuantity: 0,
+    };
+    const allocation = {
+      orderId: fulfillment.orderId,
+      productId: 'p1',
+      variantId: 'v1',
+      deliveryDate: fulfillment.deliveryDate,
+      demandQuantity: 10,
+      reservedQuantity: 0,
+      consumedQuantity: 10,
+      releasedQuantity: 0,
+      committedQuantity: 0,
+      fulfillmentSources: [source],
+    };
+    expect(itemCommitmentMap([fulfillment], [allocation])).toBeInstanceOf(Map);
+    expect(() =>
+      itemCommitmentMap([fulfillment], [{ ...allocation, demandQuantity: undefined }]),
+    ).toThrowError(expect.objectContaining({ code: 'KITCHEN_CAPACITY_INCONSISTENT' }));
+  });
+});
 
 function serviceWithCandidateCount(count) {
   const query = {

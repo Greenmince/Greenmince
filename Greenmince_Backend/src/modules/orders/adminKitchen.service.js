@@ -380,7 +380,7 @@ function addIngredientGroup(groups, ingredient, input) {
       );
 }
 
-function itemCommitmentMap(fulfillments, allocations) {
+export function itemCommitmentMap(fulfillments, allocations) {
   const byFulfillment = new Map();
   const seen = new Set();
   const fulfillmentById = new Map(fulfillments.map((row) => [row.fulfillmentId, row]));
@@ -680,7 +680,9 @@ export function createAdminKitchenService({
               orderId: { $in: eligibleOrderIds },
               deliveryDate: { $gte: range.from, $lte: range.to },
             })
-            .select('orderId productId variantId deliveryDate fulfillmentSources')
+            .select(
+              'orderId productId variantId deliveryDate demandQuantity reservedQuantity consumedQuantity releasedQuantity committedQuantity fulfillmentSources',
+            )
             .limit(MAX_ALLOCATIONS_PER_BATCH + 1)
             .session(session)
             .maxTimeMS(10_000)

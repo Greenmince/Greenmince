@@ -20,6 +20,44 @@ assertRequiredAuthDatabase();
 const suite = enabled ? describe : describe.skip;
 const service = createAdminKitchenService({ clock: () => new Date('2026-12-18T18:30:00.000Z') });
 
+function cancellationRecord({
+  orderId,
+  customerId,
+  lineId,
+  quantity,
+  previousVersion,
+  outcome,
+  occurredAt,
+  weeklyDate,
+}) {
+  const cancellationId = randomUUID();
+  return {
+    cancellationId,
+    operationId: randomUUID(),
+    confirmationId: randomUUID(),
+    orderId,
+    customerId,
+    actorId: customerId,
+    actorRole: 'customer',
+    kind: 'ordinary',
+    reasonCode: 'customer_request',
+    requestDigest: digestCartValue({ cancellationId, orderId, lineId, quantity }),
+    previousOrderVersion: previousVersion,
+    resultingOrderVersion: previousVersion + 1,
+    changes: {
+      lineChanges: [
+        {
+          lineId,
+          quantity,
+          ...(weeklyDate ? { weeklyDates: [{ deliveryDate: weeklyDate, quantity }] } : {}),
+        },
+      ],
+    },
+    capacityOutcome: outcome,
+    occurredAt,
+  };
+}
+
 suite('persisted administrator kitchen production aggregation', () => {
   beforeAll(async () => {
     await connectTestDatabase();
@@ -89,6 +127,7 @@ suite('persisted administrator kitchen production aggregation', () => {
       ],
     });
     await CapacityAllocation.collection.insertOne({
+      allocationId: randomUUID(),
       orderId,
       authorityId,
       productId,
@@ -110,10 +149,29 @@ suite('persisted administrator kitchen production aggregation', () => {
         },
       ],
     });
-    await Cancellation.collection.insertMany([
-      { orderId, changes: { lineChanges: [{ lineId, quantity: 5 }] } },
-      { orderId, changes: { lineChanges: [{ lineId, quantity: 5 }] } },
-    ]);
+    const firstCancellationAt = new Date('2026-12-18T09:00:00.000Z');
+    const cancellations = [
+      cancellationRecord({
+        orderId,
+        customerId,
+        lineId,
+        quantity: 5,
+        previousVersion: 0,
+        outcome: 'released',
+        occurredAt: firstCancellationAt,
+      }),
+      cancellationRecord({
+        orderId,
+        customerId,
+        lineId,
+        quantity: 5,
+        previousVersion: 1,
+        outcome: 'committed_demand_preserved',
+        occurredAt: new Date('2026-12-18T11:00:00.000Z'),
+      }),
+    ];
+    await Promise.all(cancellations.map((record) => new Cancellation(record).validate()));
+    await Cancellation.collection.insertMany(cancellations);
 
     const result = await service.production({ from: deliveryDate, to: deliveryDate, limit: 20 });
     expect(result.groups).toHaveLength(1);
@@ -315,6 +373,7 @@ suite('persisted administrator kitchen production aggregation', () => {
       ],
     });
     await CapacityAllocation.collection.insertOne({
+      allocationId: randomUUID(),
       orderId,
       authorityId,
       productId,
@@ -359,6 +418,7 @@ suite('persisted administrator kitchen production aggregation', () => {
       ],
     });
     await CapacityAllocation.collection.insertOne({
+      allocationId: randomUUID(),
       orderId,
       authorityId: nextDateAuthorityId,
       productId,
@@ -443,6 +503,7 @@ suite('persisted administrator kitchen production aggregation', () => {
       ],
     });
     await CapacityAllocation.collection.insertOne({
+      allocationId: randomUUID(),
       orderId: olderOrderId,
       authorityId: olderAuthorityId,
       productId,
@@ -651,14 +712,18 @@ suite('persisted administrator kitchen production aggregation', () => {
           );
         }),
       ]);
-      await Cancellation.collection.insertOne({
+      const cancellation = cancellationRecord({
         orderId,
-        changes: {
-          lineChanges: [
-            { lineId: weeklyLineId, quantity: 1, weeklyDates: [{ deliveryDate, quantity: 1 }] },
-          ],
-        },
+        customerId,
+        lineId: weeklyLineId,
+        quantity: 1,
+        weeklyDate: deliveryDate,
+        previousVersion: 0,
+        outcome: 'released',
+        occurredAt: new Date('2026-12-18T12:00:00.000Z'),
       });
+      await new Cancellation(cancellation).validate();
+      await Cancellation.collection.insertOne(cancellation);
     } finally {
       clearTimeout(snapshotTimeout);
       continueReport();
