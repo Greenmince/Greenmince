@@ -32,6 +32,7 @@ const descriptiveFields = [
   'sellingBaseQuantity',
   'sellingBaseUnit',
   'compositionRevision',
+  'dietaryClassification',
 ];
 const sourceKey = (lineId, componentId, date, slot) =>
   [lineId, componentId ?? '', date, slot].join(':');
@@ -212,14 +213,22 @@ export async function persistPurchaseDocuments(
   return { order, fulfillments };
 }
 
-async function loadProducts(orderId, customerId, session, requested) {
+async function loadProducts(orderId, customerId, session, requested, suppliedBuckets) {
   const filter = { orderId, customerId };
   if (requested) filter.bucket = { $in: requested };
-  const buckets = await PurchaseSnapshotBucket.find(filter)
-    .sort({ bucket: 1 })
-    .limit(MAX_SNAPSHOT_BUCKETS + 1)
-    .session(session ?? null)
-    .lean();
+  const buckets = suppliedBuckets
+    ? suppliedBuckets
+        .filter(
+          (bucket) =>
+            bucket.orderId === orderId && String(bucket.customerId) === String(customerId),
+        )
+        .filter((bucket) => !requested || requested.includes(bucket.bucket))
+        .sort((left, right) => left.bucket - right.bucket)
+    : await PurchaseSnapshotBucket.find(filter)
+        .sort({ bucket: 1 })
+        .limit(MAX_SNAPSHOT_BUCKETS + 1)
+        .session(session ?? null)
+        .lean();
   if (!buckets.length || buckets.length > MAX_SNAPSHOT_BUCKETS) throw inconsistent();
   const products = new Map();
   for (const [position, bucket] of buckets.entries()) {
@@ -311,7 +320,12 @@ export async function fulfillmentOperationView(group, session) {
 }
 
 // Internal reporting and integrity checks share the owned, indexed read. No catalog lookup.
-export async function expandPurchaseSnapshots(order, groups, session, { materialize = true } = {}) {
+export async function expandPurchaseSnapshots(
+  order,
+  groups,
+  session,
+  { materialize = true, snapshotBuckets } = {},
+) {
   if (
     groups.some(
       (group) =>
@@ -330,7 +344,13 @@ export async function expandPurchaseSnapshots(order, groups, session, { material
     return { lines: order.termsSnapshot.lines, fulfillments: groups };
   }
   if (order.termsSnapshot.compositionVersion !== 2) throw inconsistent();
-  const products = await loadProducts(order.orderId, order.customerId, session);
+  const products = await loadProducts(
+    order.orderId,
+    order.customerId,
+    session,
+    undefined,
+    snapshotBuckets,
+  );
   const bindings = new Map();
   const used = new Set();
   const lines = mapProducts(order.termsSnapshot.lines, (row, key, units, type) => {
