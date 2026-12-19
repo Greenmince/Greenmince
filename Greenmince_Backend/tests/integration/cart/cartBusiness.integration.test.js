@@ -53,6 +53,7 @@ import { createCartService } from '../../../src/modules/cart/cart.service.js';
 import { createCheckoutService } from '../../../src/modules/orders/checkout.service.js';
 import { createFulfillmentLifecycleService } from '../../../src/modules/orders/fulfillmentLifecycle.service.js';
 import { createFulfillmentOperationsService } from '../../../src/modules/orders/fulfillmentOperations.service.js';
+import { createAdminFulfillmentsService } from '../../../src/modules/orders/adminFulfillments.service.js';
 import { createCancellationService } from '../../../src/modules/orders/cancellation.service.js';
 import { createCapacityLimitsService } from '../../../src/modules/combos/capacityLimits.service.js';
 import { withCatalogTransaction } from '../../../src/utils/catalog/catalogTransactions.js';
@@ -3153,6 +3154,319 @@ suite('real persisted cart business integration', () => {
       await expect(Model.insertMany([copy])).rejects.toThrow(/authorized domain/u);
       expect(await Model.findById(record._id).lean()).toEqual(stored);
     }
+  }, 60_000);
+
+  it('enforces administrator CSRF, origin and durable persistence on delivery-detail corrections', async () => {
+    const accepted = await acceptPurchase('online');
+    const fulfillment = await Fulfillment.findOne({ orderId: accepted.orderId }).lean();
+    expect(fulfillment.status).toBe('scheduled');
+    const path = `/api/v1/admin/fulfillments/${fulfillment.fulfillmentId}/delivery-details`;
+    const body = {
+      operationId: randomUUID(),
+      expectedVersion: fulfillment.__v,
+      reasonCode: 'customer_contact_update',
+      note: 'Customer confirmed updated recipient contact',
+      recipientName: 'Verified Alternate Recipient',
+    };
+    const authCookie = `gm_admin_access=${admin.token}`;
+    for (const { requestOrigin, csrf } of [
+      { requestOrigin: origin },
+      { requestOrigin: origin, csrf: 'invalid' },
+      { requestOrigin: 'https://attacker.invalid', csrf: admin.csrf },
+    ]) {
+      let call = request(app).patch(path).set('Cookie', authCookie).set('Origin', requestOrigin);
+      if (csrf) call = call.set('X-CSRF-Token', csrf);
+      const response = await call.send({ ...body, operationId: randomUUID() });
+      expect(response.status).toBe(403);
+      if (requestOrigin === origin)
+        expect(response.headers['cache-control']).toBe('private, no-store');
+    }
+    expect(
+      await Fulfillment.findOne({ fulfillmentId: fulfillment.fulfillmentId }).lean(),
+    ).toMatchObject({
+      __v: fulfillment.__v,
+      status: 'scheduled',
+    });
+    expect(
+      await FulfillmentEvent.countDocuments({
+        fulfillmentId: fulfillment.fulfillmentId,
+        eventType: 'delivery_details_corrected',
+      }),
+    ).toBe(0);
+    expect(
+      await AuditLog.countDocuments({
+        targetId: fulfillment.fulfillmentId,
+        eventName: 'order.fulfillment.delivery_details_corrected',
+      }),
+    ).toBe(0);
+
+    const response = await adminCall('patch', path).send(body);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(
+      await Fulfillment.findOne({ fulfillmentId: fulfillment.fulfillmentId }).lean(),
+    ).toMatchObject({
+      __v: fulfillment.__v + 1,
+      address: { recipientName: fulfillment.address.recipientName },
+      effectiveDeliveryDetails: { recipientName: 'Verified Alternate Recipient' },
+    });
+    expect(await FulfillmentEvent.countDocuments({ operationId: body.operationId })).toBe(1);
+    expect(
+      await AuditLog.countDocuments({
+        targetId: fulfillment.fulfillmentId,
+        eventName: 'order.fulfillment.delivery_details_corrected',
+      }),
+    ).toBe(1);
+  }, 60_000);
+
+  it('serializes delivery correction against purchase cancellation without losing attribution', async () => {
+    const accepted = await acceptPurchase('online');
+    const order = await Order.findOne({ orderId: accepted.orderId }).lean();
+    const fulfillment = await Fulfillment.findOne({ orderId: accepted.orderId }).lean();
+    const line = order.termsSnapshot.lines[0];
+    const preview = await cancellationService.preview(
+      {
+        orderId: order.orderId,
+        expectedOrderVersion: order.__v,
+        reasonCode: 'business_unable_to_fulfil',
+        note: 'Approved cancellation for an unavailable item.',
+        selections: [{ lineId: line.lineId, quantity: 1 }],
+      },
+      admin.user._id,
+      'admin',
+    );
+    expect(preview.confirmation).toBeDefined();
+    const confirmation = preview.confirmation;
+    const allocationBefore = await CapacityAllocation.find({ orderId: order.orderId }).lean();
+    const correctionService = createAdminFulfillmentsService({
+      clock: () => clock,
+      failureInjector: async (stage) => {
+        if (stage === 'after_delivery_details_fulfillment') {
+          correctionEntered.resolve();
+          await releaseCorrection.promise;
+        }
+      },
+    });
+    const correctionEntered = Promise.withResolvers();
+    const releaseCorrection = Promise.withResolvers();
+    const correctionInput = {
+      fulfillmentId: fulfillment.fulfillmentId,
+      operationId: randomUUID(),
+      expectedVersion: fulfillment.__v,
+      reasonCode: 'customer_contact_update',
+      note: 'Customer confirmed recipient correction',
+      recipientName: 'Cancellation Race Recipient',
+    };
+    let correctionPromise;
+    let cancellationPromise;
+    let cancellationRead;
+    let releaseCancellation;
+    try {
+      correctionPromise = correctionService.correctDeliveryDetails(correctionInput, admin.user._id);
+      let correctionTimeout;
+      await Promise.race([
+        correctionEntered.promise,
+        new Promise((_, reject) => {
+          correctionTimeout = setTimeout(
+            () => reject(new Error('Timed out waiting for correction transaction gate.')),
+            15_000,
+          );
+        }),
+      ]).finally(() => clearTimeout(correctionTimeout));
+      cancellationRead = Promise.withResolvers();
+      releaseCancellation = Promise.withResolvers();
+      afterCancellationReadHook = async () => {
+        cancellationRead.resolve();
+        await releaseCancellation.promise;
+      };
+      cancellationPromise = cancellationService.confirm(
+        { confirmationId: confirmation.confirmationId, confirmationToken: confirmation.token },
+        admin.user._id,
+        'admin',
+        randomUUID(),
+      );
+      let cancellationTimeout;
+      await Promise.race([
+        cancellationRead.promise,
+        cancellationPromise.then(() => {
+          throw new Error('Cancellation passed its read gate unexpectedly.');
+        }),
+        new Promise((_, reject) => {
+          cancellationTimeout = setTimeout(
+            () => reject(new Error('Timed out waiting for cancellation read gate.')),
+            15_000,
+          );
+        }),
+      ]).finally(() => clearTimeout(cancellationTimeout));
+      releaseCorrection.resolve();
+      await correctionPromise;
+      releaseCancellation.resolve();
+      await expect(cancellationPromise).rejects.toMatchObject({
+        code: 'CANCELLATION_VERSION_CONFLICT',
+      });
+    } finally {
+      releaseCorrection.resolve();
+      releaseCancellation?.resolve();
+      afterCancellationReadHook = async () => {};
+      await Promise.allSettled([correctionPromise, cancellationPromise].filter(Boolean));
+    }
+    expect(
+      await FulfillmentEvent.countDocuments({ operationId: correctionInput.operationId }),
+    ).toBe(1);
+    expect(await Cancellation.countDocuments({ orderId: order.orderId })).toBe(0);
+    expect(await FinancialAdjustment.countDocuments({ orderId: order.orderId })).toBe(0);
+    expect(await RefundObligation.countDocuments({ orderId: order.orderId })).toBe(0);
+    expect(await CapacityAllocation.find({ orderId: order.orderId }).lean()).toMatchObject(
+      allocationBefore.map(
+        ({ allocationId, committedQuantity, consumedQuantity, releasedQuantity }) =>
+          expect.objectContaining({
+            allocationId,
+            committedQuantity,
+            consumedQuantity,
+            releasedQuantity,
+          }),
+      ),
+    );
+  }, 60_000);
+
+  it('serializes delivery correction against closure, then preserves terminal and replay rules', async () => {
+    const accepted = await acceptPurchase('online');
+    const initial = await Fulfillment.findOne({ orderId: accepted.orderId }).lean();
+    const ready = await progressFulfillmentToOutForDelivery(initial.fulfillmentId);
+    await createFulfillmentOperationsService({ clock: () => clock }).recordDeliveryFailure(
+      {
+        fulfillmentId: ready.fulfillmentId,
+        operationId: randomUUID(),
+        expectedVersion: ready.__v,
+        reasonCode: 'business_unable_to_deliver',
+        note: 'Business operation prevented delivery.',
+        customerSafeReason: 'Unable to complete delivery.',
+      },
+      admin.user._id,
+    );
+    const failed = await Fulfillment.findOne({ fulfillmentId: ready.fulfillmentId }).lean();
+    expect(failed.status).toBe('delivery_failed');
+    const allocationBefore = await CapacityAllocation.find({ orderId: accepted.orderId }).lean();
+    const adjustmentCountBefore = await FinancialAdjustment.countDocuments({
+      orderId: accepted.orderId,
+    });
+    const refundCountBefore = await RefundObligation.countDocuments({ orderId: accepted.orderId });
+    const correctionEntered = Promise.withResolvers();
+    const releaseCorrection = Promise.withResolvers();
+    const correctionService = createAdminFulfillmentsService({
+      clock: () => clock,
+      failureInjector: async (stage) => {
+        if (stage === 'after_delivery_details_fulfillment') {
+          correctionEntered.resolve();
+          await releaseCorrection.promise;
+        }
+      },
+    });
+    const correctionInput = {
+      fulfillmentId: failed.fulfillmentId,
+      operationId: randomUUID(),
+      expectedVersion: failed.__v,
+      reasonCode: 'delivery_guidance_update',
+      note: 'Customer clarified a delivery instruction.',
+      deliveryInstructions: 'Call at the main entrance.',
+    };
+    const closureInput = {
+      fulfillmentId: failed.fulfillmentId,
+      operationId: randomUUID(),
+      expectedVersion: failed.__v,
+      reasonCode: 'business_unable_to_deliver',
+      responsibility: 'greenmince',
+      note: 'Approved full adjustment after failed delivery.',
+    };
+    const operations = createFulfillmentOperationsService({ clock: () => clock });
+    let correctionPromise;
+    let closurePromise;
+    let writeObserved;
+    try {
+      correctionPromise = correctionService.correctDeliveryDetails(correctionInput, admin.user._id);
+      let timeout;
+      await Promise.race([
+        correctionEntered.promise,
+        new Promise((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error('Timed out waiting for correction transaction gate.')),
+            15_000,
+          );
+        }),
+      ]).finally(() => clearTimeout(timeout));
+      writeObserved = waitForMongoWrite();
+      closurePromise = operations.closeDelivery(closureInput, admin.user._id);
+      await writeObserved;
+      releaseCorrection.resolve();
+      const corrected = await correctionPromise;
+      expect(corrected.resultingVersion).toBe(failed.__v + 1);
+      await expect(closurePromise).rejects.toMatchObject({ code: 'FULFILLMENT_VERSION_CONFLICT' });
+    } finally {
+      releaseCorrection.resolve();
+      await Promise.allSettled([correctionPromise, closurePromise].filter(Boolean));
+    }
+    const correctedState = await Fulfillment.findOne({
+      fulfillmentId: failed.fulfillmentId,
+    }).lean();
+    expect(correctedState).toMatchObject({
+      status: 'delivery_failed',
+      __v: failed.__v + 1,
+      address: { recipientName: failed.address.recipientName },
+      effectiveDeliveryDetails: { deliveryInstructions: 'Call at the main entrance.' },
+    });
+    const closeAtFreshVersion = {
+      ...closureInput,
+      operationId: randomUUID(),
+      expectedVersion: correctedState.__v,
+    };
+    const closed = await operations.closeDelivery(closeAtFreshVersion, admin.user._id);
+    expect(closed.resultingStatus).toBe('closed_unfulfilled');
+    expect(
+      await correctionService.correctDeliveryDetails(correctionInput, admin.user._id),
+    ).toMatchObject({ idempotent: true, resultingVersion: failed.__v + 1 });
+    await expect(
+      correctionService.correctDeliveryDetails(
+        {
+          ...correctionInput,
+          operationId: randomUUID(),
+          expectedVersion: closed.event.resultingVersion,
+          recipientName: 'A new terminal-state correction',
+        },
+        admin.user._id,
+      ),
+    ).rejects.toMatchObject({ code: 'FULFILLMENT_STATE_CONFLICT' });
+    expect(await FinancialAdjustment.countDocuments({ orderId: accepted.orderId })).toBe(
+      adjustmentCountBefore + 1,
+    );
+    expect(await RefundObligation.countDocuments({ orderId: accepted.orderId })).toBe(
+      refundCountBefore + 1,
+    );
+    const allocationAfter = await CapacityAllocation.find({ orderId: accepted.orderId }).lean();
+    expect(
+      allocationAfter.map(
+        ({ allocationId, committedQuantity, consumedQuantity, releasedQuantity }) => ({
+          allocationId,
+          committedQuantity,
+          consumedQuantity,
+          releasedQuantity,
+        }),
+      ),
+    ).toEqual(
+      allocationBefore.map(
+        ({ allocationId, committedQuantity, consumedQuantity, releasedQuantity }) => ({
+          allocationId,
+          committedQuantity,
+          consumedQuantity,
+          releasedQuantity,
+        }),
+      ),
+    );
+    expect(
+      await FulfillmentEvent.countDocuments({
+        fulfillmentId: failed.fulfillmentId,
+        eventType: 'delivery_details_corrected',
+      }),
+    ).toBe(1);
   }, 60_000);
 
   it.each(['closure', 'cancellation'])(

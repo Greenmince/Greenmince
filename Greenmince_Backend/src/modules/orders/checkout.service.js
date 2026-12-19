@@ -2760,6 +2760,20 @@ export function createCheckoutService({
         deliveryDate: fulfillment.deliveryDate,
         slot: fulfillment.slot,
         status: fulfillment.status,
+        deliveryDetails: {
+          recipientName:
+            fulfillment.effectiveDeliveryDetails?.recipientName ??
+            fulfillment.address.recipientName,
+          recipientMobile:
+            fulfillment.effectiveDeliveryDetails?.recipientMobile ??
+            fulfillment.address.recipientMobile,
+          landmark:
+            fulfillment.effectiveDeliveryDetails?.landmark ?? fulfillment.address.landmark ?? '',
+          deliveryInstructions:
+            fulfillment.effectiveDeliveryDetails?.deliveryInstructions ??
+            fulfillment.address.deliveryInstructions ??
+            '',
+        },
         expectedPaise,
         collectedPaise,
         outstandingPaise: Math.max(0, expectedPaise - collectedPaise),
@@ -2864,11 +2878,12 @@ export function createCheckoutService({
           allocations: item.allocations,
         })),
         fulfillmentStates: collectionSummaries.map(
-          ({ fulfillmentId, deliveryDate, slot, status }) => ({
+          ({ fulfillmentId, deliveryDate, slot, status, deliveryDetails }) => ({
             fulfillmentId,
             deliveryDate,
             slot,
             status,
+            deliveryDetails,
           }),
         ),
         deliveryOutcomes: operationalEvents.map((event) => ({

@@ -252,11 +252,21 @@ function expandItem(item, product) {
   return { ...rest, ...details, ingredients: operationalIngredients(product, item.quantity) };
 }
 
+export function resolveEffectiveDeliveryDetails(group) {
+  return Object.fromEntries(
+    ['recipientName', 'recipientMobile', 'landmark', 'deliveryInstructions'].map((field) => [
+      field,
+      group.effectiveDeliveryDetails?.[field] ?? group.address[field] ?? '',
+    ]),
+  );
+}
+
 export async function fulfillmentOperationView(group, session) {
   if (!group) return group;
+  const effectiveDeliveryDetails = resolveEffectiveDeliveryDetails(group);
   if (group.compositionVersion === undefined) {
     if (group.items.some((item) => item.productRef)) throw inconsistent();
-    return group;
+    return { ...group, effectiveDeliveryDetails };
   }
   if (group.compositionVersion !== 2) throw inconsistent();
   if (group.items.some((item) => !snapshotRefPattern.test(item.productRef))) throw inconsistent();
@@ -287,6 +297,7 @@ export async function fulfillmentOperationView(group, session) {
   if (summaryOnly)
     return {
       ...rest,
+      effectiveDeliveryDetails,
       itemDetails: 'summary',
       items: items.map(({ productId, variantId, quantity, sources, compositionKey }) => ({
         productId,
@@ -296,7 +307,7 @@ export async function fulfillmentOperationView(group, session) {
         compositionKey,
       })),
     };
-  return { ...rest, items: expanded };
+  return { ...rest, items: expanded, effectiveDeliveryDetails };
 }
 
 // Internal reporting and integrity checks share the owned, indexed read. No catalog lookup.

@@ -106,6 +106,16 @@ const addressSchema = new Schema(
   { _id: false, strict: 'throw' },
 );
 
+const effectiveDeliveryDetailsSchema = new Schema(
+  {
+    recipientName: { type: String, maxlength: 100, default: null },
+    recipientMobile: { type: String, match: /^\+91[6-9]\d{9}$/u, default: null },
+    landmark: { type: String, maxlength: 150, default: null },
+    deliveryInstructions: { type: String, maxlength: 300, default: null },
+  },
+  { _id: false, strict: 'throw' },
+);
+
 const schema = new Schema(
   {
     fulfillmentId: {
@@ -130,6 +140,7 @@ const schema = new Schema(
     slot: { type: String, required: true, immutable: true, enum: ORDER_SLOTS },
     addressKey: { type: String, required: true, immutable: true, match: uuid },
     address: { type: addressSchema, required: true, immutable: true },
+    effectiveDeliveryDetails: { type: effectiveDeliveryDetailsSchema, default: undefined },
     deliveryWindow: {
       startLocal: {
         type: String,
@@ -253,6 +264,7 @@ schema.pre('validate', function validateFulfillment() {
     'collectionRevision',
     'timestamps',
     '__v',
+    'effectiveDeliveryDetails',
   ];
   if (!this.isNew && lifecycleFields.some((field) => this.isModified(field)))
     consumeLifecycleWrite(this, {
@@ -326,6 +338,7 @@ for (const operation of [
       'updatedAt',
       'productionCommittedAt',
       'productionCommitment',
+      'effectiveDeliveryDetails',
     ]);
     const setKeys = Object.keys(update?.$set ?? {});
     const allowedStatusChanges = {
@@ -355,6 +368,23 @@ for (const operation of [
       Number.isSafeInteger(filter.__v) &&
       Boolean(filter._id) &&
       update.$set.updatedAt instanceof Date;
+    const deliveryDetailsCorrectionOnly =
+      [
+        'scheduled',
+        'preparing',
+        'prepared',
+        'packed',
+        'out_for_delivery',
+        'delivery_failed',
+      ].includes(filter.status) &&
+      update?.$set?.status === undefined &&
+      setKeys.sort().join(',') === 'effectiveDeliveryDetails,updatedAt' &&
+      incFields === '__v' &&
+      update.$inc.__v === 1 &&
+      Number.isSafeInteger(filter.__v) &&
+      Boolean(filter._id) &&
+      update.$set.updatedAt instanceof Date &&
+      typeof update.$set.effectiveDeliveryDetails === 'object';
     const hasLifecycleUpdate =
       operation === 'updateOne' &&
       options.session?.inTransaction() &&
@@ -367,7 +397,10 @@ for (const operation of [
       setKeys.every((key) => allowedSetFields.has(key)) &&
       (statusChange ? pushFields === '' || pushFields === 'timestamps' : pushFields === '') &&
       (!timestamp || (timestamp.status === update.$set.status && timestamp.at instanceof Date)) &&
-      (statusChange || commitmentOnly || deliveryFinancialResolutionOnly) &&
+      (statusChange ||
+        commitmentOnly ||
+        deliveryFinancialResolutionOnly ||
+        deliveryDetailsCorrectionOnly) &&
       (update.$set.status === undefined || FULFILLMENT_STATUSES.includes(update.$set.status)) &&
       (!setKeys.includes('productionCommittedAt') ||
         update.$set.productionCommittedAt instanceof Date) &&
@@ -375,7 +408,10 @@ for (const operation of [
         typeof update.$set.productionCommitment === 'object');
     if (
       hasLifecycleUpdate &&
-      (statusChange || commitmentOnly || deliveryFinancialResolutionOnly) &&
+      (statusChange ||
+        commitmentOnly ||
+        deliveryFinancialResolutionOnly ||
+        deliveryDetailsCorrectionOnly) &&
       setFields.length > 0 &&
       (pushFields !== 'timestamps' || (timestamp?.status && timestamp.at instanceof Date))
     ) {
@@ -397,6 +433,7 @@ for (const operation of [
           ['scheduled', 'preparing', 'prepared', 'packed'].includes(filter.status)) ||
         (authorizedOperation === 'production_commitment' && commitmentOnly) ||
         (authorizedOperation === 'delivery_exception' && deliveryFinancialResolutionOnly) ||
+        (authorizedOperation === 'delivery_details_correction' && deliveryDetailsCorrectionOnly) ||
         (authorizedOperation === 'delivery_exception' &&
           statusChange &&
           ((filter.status === 'out_for_delivery' && update.$set.status === 'delivery_failed') ||

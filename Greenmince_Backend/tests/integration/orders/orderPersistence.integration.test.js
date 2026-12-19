@@ -17,6 +17,12 @@ import {
   FULFILLMENT_BSON_MAX_BYTES,
 } from '../../../src/constants/order.constants.js';
 import Order, { OrderSequence } from '../../../src/models/Order.js';
+import AuditLog from '../../../src/models/AuditLog.js';
+import {
+  Cancellation,
+  FinancialAdjustment,
+  RefundObligation,
+} from '../../../src/models/Cancellation.js';
 import Payment from '../../../src/models/Payment.js';
 import PaymentEvent from '../../../src/models/PaymentEvent.js';
 import PurchaseEvent from '../../../src/models/PurchaseEvent.js';
@@ -26,11 +32,14 @@ import {
 } from '../../../src/modules/orders/orderPreparation.js';
 import { createCapacityAllocationService } from '../../../src/modules/orders/capacityAllocation.service.js';
 import { createFulfillmentLifecycleService } from '../../../src/modules/orders/fulfillmentLifecycle.service.js';
+import { createAdminOrdersService } from '../../../src/modules/orders/adminOrders.service.js';
+import { createAdminFulfillmentsService } from '../../../src/modules/orders/adminFulfillments.service.js';
 import {
   calculateBsonSize,
   createOrderPersistenceService,
 } from '../../../src/modules/orders/orderPersistence.service.js';
 import { withCatalogTransaction } from '../../../src/utils/catalog/catalogTransactions.js';
+import { businessDateTimeToUtc } from '../../../src/utils/scheduling/businessTime.js';
 import {
   assertRequiredAuthDatabase,
   clearTestDatabase,
@@ -55,6 +64,10 @@ const files = [
   CapacityAllocationEvent,
   Payment,
   PaymentEvent,
+  Cancellation,
+  FinancialAdjustment,
+  RefundObligation,
+  AuditLog,
 ];
 const dates = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'];
 const clock = () => new Date('2026-12-13T18:30:00.000Z');
@@ -154,6 +167,322 @@ suite('persisted order and fulfillment foundation', () => {
   });
   afterEach(async () => clearTestDatabase({ preserveIndexes: true }));
   afterAll(async () => disconnectTestDatabase());
+
+  it('serves bounded administrator purchase pages and equivalent snapshot-backed detail reads', async () => {
+    const persistence = createOrderPersistenceService({ clock });
+    const first = await persistence.persistPreparedOrder(preparedOrder({ index: 21 }));
+    const second = await persistence.persistPreparedOrder(preparedOrder({ index: 22 }));
+    const multiFulfillment = await persistence.persistPreparedOrder(
+      preparedOrder({
+        index: 23,
+        lines: ['morning', 'evening'].map((slot) => ({
+          lineId: randomUUID(),
+          type: 'daily',
+          sourceId: randomUUID(),
+          sourceRevision: 'price-revision-1',
+          quantity: 2,
+          unitPricePaise: 2500,
+          displayName: 'Fresh product',
+          deliveryDate: dates[0],
+          slot,
+          product: productSnapshot({ index: 23 }),
+        })),
+      }),
+    );
+    const service = createAdminOrdersService({ clock });
+    const page = await service.list({ limit: 1 });
+    expect(page.items).toHaveLength(1);
+    expect(page.nextCursor).toEqual(expect.any(String));
+    const next = await service.list({ limit: 1, cursor: page.nextCursor });
+    expect(next.items).toHaveLength(1);
+    expect(next.items[0].orderId).not.toBe(page.items[0].orderId);
+
+    const byId = await service.detail(first.order.orderId);
+    const byNumber = await service.byNumber(first.order.orderNumber);
+    expect(byId).toEqual(byNumber);
+    expect(byId.commercial.lines[0]).toMatchObject({
+      product: expect.objectContaining({ productName: 'Product 21' }),
+      originalQuantity: 2,
+      remainingQuantity: 2,
+    });
+    expect(byId.fulfillments[0]).toMatchObject({
+      fulfillmentNumber: `${first.order.orderNumber}-F01`,
+      items: [expect.objectContaining({ productName: 'Product 21', quantity: 2 })],
+    });
+    const exactCustomer = await service.list({ limit: 20, email: 'customer-21@example.test' });
+    expect(exactCustomer.items.map((item) => item.orderId)).toEqual([first.order.orderId]);
+    const emailPlan = await Order.find({
+      'termsSnapshot.customer.email': 'customer-21@example.test',
+    })
+      .sort({ createdAt: -1, orderId: -1 })
+      .limit(21)
+      .explain('executionStats');
+    expect(JSON.stringify(emailPlan.queryPlanner.winningPlan)).toMatch(/IXSCAN/u);
+    const slotFiltered = await service.list({
+      limit: 20,
+      deliveryFrom: dates[0],
+      deliveryTo: dates[0],
+      slot: 'evening',
+      fulfillmentStatus: 'planned',
+    });
+    expect(slotFiltered.items.map((item) => item.orderId)).toEqual([
+      multiFulfillment.order.orderId,
+    ]);
+    const sameFulfillmentPlan = await Fulfillment.find({
+      orderId: multiFulfillment.order.orderId,
+      deliveryDate: dates[0],
+      slot: 'evening',
+      status: 'planned',
+    }).explain('executionStats');
+    expect(JSON.stringify(sameFulfillmentPlan.queryPlanner.winningPlan)).toMatch(/IXSCAN/u);
+    expect(
+      (await service.list({ limit: 20, status: 'pending_payment', paymentStatus: 'pending' }))
+        .items,
+    ).toHaveLength(3);
+    await expect(
+      service.list({ limit: 20, cursor: page.nextCursor, email: 'customer-22@example.test' }),
+    ).rejects.toMatchObject({ code: 'INVALID_PURCHASE_CURSOR' });
+    const summary = await service.summary({ from: '2026-12-14', to: '2026-12-14' });
+    expect(summary).toMatchObject({
+      purchaseCount: 3,
+      originalCommercialPaise: 20_000,
+      verifiedCapturedPaise: null,
+      completedRefundPaise: null,
+      netReceivedPaise: null,
+      unknownCapturedPurchaseCount: 3,
+    });
+    expect(await Order.findOne({ orderId: first.order.orderId }).lean()).toMatchObject({
+      status: 'pending_payment',
+    });
+    const explain = await Order.aggregate([
+      { $match: { createdAt: { $gte: businessDateTimeToUtc('2026-12-14', '00:00:00') } } },
+      { $sort: { createdAt: -1, orderId: -1 } },
+      { $limit: 21 },
+    ]).explain('executionStats');
+    expect(JSON.stringify(explain.queryPlanner.winningPlan)).toMatch(/IXSCAN/u);
+    expect(second.order.orderId).not.toBe(first.order.orderId);
+  });
+
+  it('serves bounded fulfillment operations and applies audited, replay-safe delivery corrections', async () => {
+    const persisted = await createOrderPersistenceService({ clock }).persistPreparedOrder(
+      preparedOrder({ index: 31 }),
+    );
+    const evening = await createOrderPersistenceService({ clock }).persistPreparedOrder(
+      preparedOrder({
+        index: 32,
+        lines: [
+          {
+            lineId: randomUUID(),
+            type: 'daily',
+            sourceId: randomUUID(),
+            sourceRevision: 'price-revision-1',
+            quantity: 1,
+            unitPricePaise: 2500,
+            displayName: 'Evening product',
+            deliveryDate: dates[0],
+            slot: 'evening',
+            product: productSnapshot({ index: 32 }),
+          },
+        ],
+      }),
+    );
+    const fulfillment = persisted.fulfillments[0];
+    const service = createAdminFulfillmentsService({ clock });
+    const listed = await service.list({ limit: 1 });
+    expect(listed.items).toHaveLength(1);
+    expect(listed.items[0]).toMatchObject({
+      fulfillmentNumber: `${persisted.order.orderNumber}-F01`,
+      deliveryDate: dates[0],
+      slot: 'morning',
+      status: 'planned',
+      acceptedOperationalWork: false,
+      deliveryDetails: { recipientName: 'Fresh Customer', landmark: '' },
+    });
+    const nextPage = await service.list({ limit: 1, cursor: listed.nextCursor });
+    expect(nextPage.items[0]).toMatchObject({
+      fulfillmentId: evening.fulfillments[0].fulfillmentId,
+      slot: 'evening',
+    });
+    const detail = await service.detailByNumber(`${persisted.order.orderNumber}-F01`);
+    expect(detail).toMatchObject({
+      fulfillmentId: fulfillment.fulfillmentId,
+      originalDeliveryDetails: { recipientName: 'Fresh Customer' },
+      effectiveDeliveryDetails: { recipientName: 'Fresh Customer' },
+      items: [expect.objectContaining({ productName: 'Product 31' })],
+    });
+    expect(await service.summary({ from: dates[0], to: dates[0] })).toMatchObject({
+      total: 2,
+      statusCounts: { planned: 2, scheduled: 0, delivered: 0 },
+      plannedUnpaidCount: 2,
+      acceptedOperationalCount: 0,
+    });
+    expect(
+      await Fulfillment.findOne({ fulfillmentId: fulfillment.fulfillmentId }).lean(),
+    ).toMatchObject({ status: 'planned', __v: 0 });
+    const queuePlan = await Fulfillment.aggregate([
+      { $match: { deliveryDate: { $gte: dates[0], $lte: dates[0] }, slot: 'morning' } },
+      { $sort: { deliveryDate: 1, slot: 1, status: 1, _id: 1 } },
+      { $limit: 21 },
+    ]).explain('executionStats');
+    expect(JSON.stringify(queuePlan.queryPlanner.winningPlan)).toMatch(/IXSCAN/u);
+
+    await Order.collection.updateOne(
+      { orderId: persisted.order.orderId },
+      { $set: { status: 'confirmed', paymentState: 'captured' } },
+    );
+    await Fulfillment.collection.updateOne(
+      { fulfillmentId: fulfillment.fulfillmentId },
+      { $set: { status: 'scheduled' } },
+    );
+    const actorId = new mongoose.Types.ObjectId();
+    const operationId = randomUUID();
+    const correction = {
+      fulfillmentId: fulfillment.fulfillmentId,
+      operationId,
+      expectedVersion: 0,
+      reasonCode: 'customer_contact_update',
+      note: 'Customer requested updated contact details',
+      recipientName: 'Fresh Recipient',
+      recipientMobile: '+919999999999',
+      landmark: '',
+      deliveryInstructions: 'Call on arrival',
+    };
+    const corrected = await service.correctDeliveryDetails(correction, actorId);
+    expect(corrected).toMatchObject({
+      resultingVersion: 1,
+      idempotent: false,
+      effectiveDeliveryDetails: {
+        recipientName: 'Fresh Recipient',
+        landmark: '',
+        deliveryInstructions: 'Call on arrival',
+      },
+    });
+    const replay = await service.correctDeliveryDetails(correction, actorId);
+    expect(replay).toMatchObject({ resultingVersion: 1, idempotent: true });
+    await expect(
+      service.correctDeliveryDetails({ ...correction, recipientName: 'Different' }, actorId),
+    ).rejects.toMatchObject({ code: 'FULFILLMENT_OPERATION_CONFLICT' });
+    expect(
+      await Fulfillment.findOne({ fulfillmentId: fulfillment.fulfillmentId }).lean(),
+    ).toMatchObject({
+      __v: 1,
+      address: { recipientName: 'Fresh Customer', recipientMobile: '+919876543210' },
+      effectiveDeliveryDetails: {
+        recipientName: 'Fresh Recipient',
+        recipientMobile: '+919999999999',
+        landmark: '',
+        deliveryInstructions: 'Call on arrival',
+      },
+    });
+    expect(await FulfillmentEvent.countDocuments({ operationId })).toBe(1);
+    expect(await AuditLog.countDocuments({ targetId: fulfillment.fulfillmentId })).toBe(1);
+    await expect(
+      Fulfillment.updateOne(
+        { fulfillmentId: fulfillment.fulfillmentId },
+        { $set: { effectiveDeliveryDetails: { recipientName: 'Bypass' } } },
+      ),
+    ).rejects.toThrow(/validated versioned lifecycle/u);
+    const rollbackService = createAdminFulfillmentsService({
+      clock,
+      failureInjector: async (stage) => {
+        if (stage === 'after_delivery_details_event')
+          throw new Error('synthetic audit-path failure');
+      },
+    });
+    const rolledBackOperation = randomUUID();
+    await expect(
+      rollbackService.correctDeliveryDetails(
+        {
+          ...correction,
+          operationId: rolledBackOperation,
+          expectedVersion: 1,
+          note: 'Correct contact after customer confirmation',
+          recipientName: 'Rolled back recipient',
+        },
+        actorId,
+      ),
+    ).rejects.toThrow('synthetic audit-path failure');
+    expect(
+      await Fulfillment.findOne({ fulfillmentId: fulfillment.fulfillmentId }).lean(),
+    ).toMatchObject({ __v: 1, effectiveDeliveryDetails: { recipientName: 'Fresh Recipient' } });
+    expect(await FulfillmentEvent.countDocuments({ operationId: rolledBackOperation })).toBe(0);
+    const concurrent = await Promise.allSettled([
+      service.correctDeliveryDetails(
+        {
+          ...correction,
+          operationId: randomUUID(),
+          expectedVersion: 1,
+          note: 'Concurrent landmark correction one',
+          landmark: 'Corner shop',
+        },
+        actorId,
+      ),
+      service.correctDeliveryDetails(
+        {
+          ...correction,
+          operationId: randomUUID(),
+          expectedVersion: 1,
+          note: 'Concurrent landmark correction two',
+          landmark: 'Bus stop',
+        },
+        actorId,
+      ),
+    ]);
+    expect(concurrent.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(concurrent.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    expect(
+      await Fulfillment.findOne({ fulfillmentId: fulfillment.fulfillmentId }).lean(),
+    ).toMatchObject({
+      __v: 2,
+    });
+    await Order.collection.updateOne(
+      { orderId: evening.order.orderId },
+      { $set: { status: 'confirmed', paymentState: 'captured' } },
+    );
+    await Fulfillment.collection.updateOne(
+      { fulfillmentId: evening.fulfillments[0].fulfillmentId },
+      {
+        $set: {
+          status: 'preparing',
+          productionCommittedAt: clock(),
+          productionCommitment: {
+            operationId: randomUUID(),
+            actorId,
+            reasonCode: 'batch_preparation_started',
+            note: 'Production started',
+          },
+        },
+      },
+    );
+    const lifecycle = createFulfillmentLifecycleService({ clock });
+    const againstLifecycle = await Promise.allSettled([
+      lifecycle.transition(
+        {
+          fulfillmentId: evening.fulfillments[0].fulfillmentId,
+          operationId: randomUUID(),
+          expectedVersion: 0,
+          status: 'prepared',
+        },
+        actorId,
+      ),
+      service.correctDeliveryDetails(
+        {
+          ...correction,
+          fulfillmentId: evening.fulfillments[0].fulfillmentId,
+          operationId: randomUUID(),
+          expectedVersion: 0,
+          note: 'Correct recipient during preparation',
+          recipientName: 'Evening Recipient',
+        },
+        actorId,
+      ),
+    ]);
+    expect(againstLifecycle.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(againstLifecycle.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    expect(
+      await Fulfillment.findOne({ fulfillmentId: evening.fulfillments[0].fulfillmentId }).lean(),
+    ).toMatchObject({ __v: 1 });
+  });
 
   it('requires operation authority to append purchase outcomes and trusted payment evidence', async () => {
     const orderId = randomUUID();
@@ -879,6 +1208,31 @@ suite('persisted order and fulfillment foundation', () => {
     expect(result.fulfillments.at(-1).items).toHaveLength(20);
     expect(result.fulfillments.at(-1).financialAllocation.merchandisePaise).toBe(12_345 * 2);
     expect(result.fulfillments.at(-2).financialAllocation.merchandisePaise).toBe(14_000);
+    const adminDetail = await createAdminOrdersService({ clock }).detail(result.order.orderId);
+    expect(adminDetail.commercial.lines[0]).toMatchObject({
+      type: 'weekly',
+      quantity: 2,
+      originalQuantity: 2,
+      remainingQuantity: 2,
+      selections: expect.arrayContaining([
+        expect.objectContaining({
+          product: expect.objectContaining({ productName: 'Product 60' }),
+        }),
+      ]),
+    });
+    expect(adminDetail.commercial.lines[1]).toMatchObject({
+      type: 'combo',
+      quantity: 2,
+      unitPricePaise: 12_345,
+      components: expect.arrayContaining([
+        expect.objectContaining({
+          product: expect.objectContaining({ productName: 'Product 80' }),
+        }),
+      ]),
+    });
+    expect(
+      adminDetail.fulfillments.find((fulfillment) => fulfillment.slot === 'evening').items,
+    ).toHaveLength(20);
   });
 
   it.each(['repeated products', 'distinct products'])(

@@ -1,0 +1,47 @@
+# Step 28 administrator order management
+
+## Approved decisions
+
+- 28-D01: exact customer lookup only, using purchase customer ID or original purchase snapshot email/mobile.
+- 28-D02: Step 28 contains purchase and fulfillment summaries.
+- 28-D03: retain existing `GM-YYYYMMDD-NNNNNN` purchase numbers and `-Fnn` fulfillment suffixes.
+- 28-D04: delivery corrections may update recipient contact, landmark and delivery instructions with administrator authorization, expected version, reason and append-only audit. Original commercial/address snapshots, destination, coordinates, date and slot remain protected.
+
+## Step 28.2 API contract
+
+- `GET /api/v1/admin/orders`: strict filters; default 20, maximum 100; newest-first keyset pagination by `createdAt, orderId`; compact parent purchase rows.
+- `GET /api/v1/admin/orders/:orderId` and `GET /api/v1/admin/orders/by-number/:orderNumber`: same administrative purchase representation.
+- `GET /api/v1/admin/orders/summary`: purchase creation date in Asia/Kolkata; current day by default; at most 31 inclusive days.
+- All routes require existing administrator authorization and return private no-store responses. GET handlers are read-only.
+
+Listing filters cover purchase/payment state, bounded creation and scheduled delivery date ranges, slot, fulfillment state and one exact customer key. Delivery predicates apply to the same fulfillment. Historical customer search reads immutable purchase snapshots.
+
+Detail reads original embedded or bucket-backed product snapshots and fails closed for inconsistent references. Commercial purchase lines/quantity/prices remain separate from fulfillment allocations. Weekly package quantity is not multiplied by delivery dates; Combo components are operational demand, not separately priced lines.
+
+Summary returns complete purchase/payment state buckets, original/adjusted commercial paise, verified captured paise, pending refund obligations, completed refund amount, and net received. Payment status is not evidence of receipt. Current schemas record pending refund obligations only; provider refund execution is deferred, so completed refunds and net received remain explicitly unknown. Historical unsupported financial fields are counted as unknown, not zero. The report describes current purchase state, not historical cash flow.
+
+Indexes support all-purchase keyset order, state-filtered keyset order, and exact snapshot email/mobile lookups. Fulfillment date/slot/status matching reuses the existing operational queue index. The guarded persisted test confirmed an `IXSCAN` for the keyset creation-date query shape. Runtime registration is 165 routes (161 baseline plus four GET endpoints). Focused verification passed 24 tests across three files; lint, targeted Prettier checks and `git diff --check` passed. No full regression or coverage run was made.
+
+## Step 28.3 fulfillment operations and delivery corrections
+
+- `GET /api/v1/admin/fulfillments` is a bounded, date-wise operational queue (20 default, 100 max), ordered by scheduled delivery date, the canonical chronological `ORDER_SLOTS` order, then fulfillment UUID. It defaults to the current Asia/Kolkata date; explicit dates/ranges are inclusive and capped at 31 days. Cursors bind the date range and queue filters.
+- `GET /api/v1/admin/fulfillments/by-number/:fulfillmentNumber` returns snapshot-backed detail and at most 100 recent operational events. Existing `GM-YYYYMMDD-NNNNNN-Fnn` numbering is retained.
+- `GET /api/v1/admin/fulfillments/summary` groups current state by scheduled delivery date, status and slot. It distinguishes accepted paid operational work, unpaid Planned work, unresolved delivery failures and terminal statuses; it is not historical status-at-date reporting.
+- All admin reads require existing administrator authorization, are private/no-store and do not mutate business state. Queue/detail responses resolve embedded legacy snapshots and purchase-owned bucket references; inconsistent references fail closed. Queue rows are compact and fulfillment allocations remain separate from parent commercial totals.
+- `PATCH /api/v1/admin/fulfillments/:fulfillmentId/delivery-details` requires CSRF, administrator identity, expected fulfillment version, durable operation UUID, reason and note. It is allowed only for accepted online-paid fulfillments in Scheduled, Preparing, Prepared, Packed, Out for Delivery or unresolved Delivery Failed. Only effective recipient name/mobile, landmark and instructions can change. Destination/address identity, coordinates, products, amounts, capacity and schedule remain immutable.
+- Original delivery snapshots are preserved; effective values are stored in bounded `effectiveDeliveryDetails` overrides, with historical records falling back to original snapshots. A transaction atomically increments the version and stores before/after event detail plus an admin audit record. Identical replay returns the recorded result; conflicting operation reuse fails. Customer-facing operational fulfillment reads use effective values without exposing private correction notes.
+- No new index was required: the existing fulfillment operational queue index supports scheduled-date filtering; parent/order, cancellation, allocation and event indexes support bounded enrichment and audit lookup.
+
+## Step 28.4–28.5 consolidated verification
+
+All eight administrator purchase and fulfillment endpoints are implemented. The 32 focused Step 28 checks passed across four files; the three additional persisted gap cases also passed: administrator PATCH CSRF/origin protection, correction versus cancellation serialization, and correction versus delivery-closure serialization. Closure verification confirms stale-version rejection, retry at the new version, terminal-state rejection of new corrections, durable replay, one financial adjustment/refund obligation and unchanged capacity commitment. The full Step 28 focused total is 35 passing tests across five files. This evidence does not assert that both serialization outcomes were independently demonstrated. Query-plan evidence shows `IXSCAN` for purchase creation-date keyset listing, exact original-snapshot email lookup, combined purchase/fulfillment matching and the fulfillment date/slot queue.
+
+The complete guarded local coverage regression did **not** pass: **53 files, 493 passed, 198 failed, zero skipped, 1,296.08 seconds**. The first reported cancellation-first sibling-refund race took about 909,651 ms in suite context; an isolated rerun passed 1/1 in 13.93 seconds. Later fixture/reset and MongoDB connection failures occurred, and the original cause remains unconfirmed. Vitest emitted no coverage report, so aggregate and module coverage from this run are unavailable. Later local diagnostic attempts did not reliably execute the intended tests and local diagnostics are discontinued. By explicit owner approval, the existing GitHub Actions Linux workflow will be used for complete regression verification. Remote CI and final Step 28 acceptance remain pending; no merge is authorized before functional verification passes and the owner accepts any remaining numerical coverage gap. The Step 32 numerical-coverage deferral and 90/85/90/90 targets remain unchanged.
+
+Whole-backend lint, whole-backend Prettier check, documentation formatting, dependency-tree verification, high-severity audit (zero vulnerabilities) and `git diff --check` passed. Runtime registration is 169 handlers. The four purchase APIs and three fulfillment GET APIs retain admin authorization, static route precedence and read-only/no-store behavior; the correction route retains admin auth, CSRF/Origin protections and transactional version/idempotency/audit controls. No new indexes were added. The original 24 Step 28 files remain, with one additional persisted integration test file updated for these acceptance checks.
+
+Material limitation: the fulfillment queue is bounded by a validated maximum 31-day indexed date range, page size 100 and MongoDB execution timeout, but candidate volume within that date range has no separate hard cap. Assess volume performance in Step 32 without introducing arbitrary row truncation. Representative query plans used `IXSCAN`; high-volume behavior was not benchmarked. Runtime registration remains 169 handlers. Whole-backend lint, formatting, dependency-tree verification and high-severity audit previously passed. The existing workflow has no configuration blocker for a feature-branch push and pull request to `main`; the remote run is pending. No production readiness, successful remote verification or merge is asserted. Step 27 external integrations and AUD-26-04 remain open. Step 29 procurement aggregation and kitchen management follows Step 28 acceptance; Step 30 analytics and exports remain deferred.
+
+## Step 28.5.D remote verification preparation
+
+The owner approved using the existing GitHub Actions workflow for Step 28 regression verification and instructed that no merge occur until verification passes. Local diagnostics are discontinued after Windows process/output/exit-code controls failed to reliably launch the intended test command. No further database-backed diagnostic or local complete regression was run. Aggregate coverage and final milestone acceptance remain pending. Coverage targets remain statements 90%, branches 85%, functions 90% and lines 90%, with numerical closure deferred to Step 32 by prior approval.

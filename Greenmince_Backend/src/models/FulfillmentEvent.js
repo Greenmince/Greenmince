@@ -6,6 +6,15 @@ import {
 } from '../modules/orders/lifecyclePersistence.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const deliveryDetailsSchema = new mongoose.Schema(
+  {
+    recipientName: { type: String, required: true, maxlength: 100 },
+    recipientMobile: { type: String, required: true, match: /^\+91[6-9]\d{9}$/u },
+    landmark: { type: String, default: '', maxlength: 150 },
+    deliveryInstructions: { type: String, default: '', maxlength: 300 },
+  },
+  { _id: false, strict: 'throw' },
+);
 const schema = new mongoose.Schema(
   {
     operationId: { type: String, required: true, immutable: true, unique: true, match: uuid },
@@ -26,6 +35,7 @@ const schema = new mongoose.Schema(
         'delivery_retry',
         'delivery_closure',
         'delivery_financial_resolution',
+        'delivery_details_corrected',
       ],
     },
     previousStatus: { type: String, required: true, immutable: true, maxlength: 32 },
@@ -63,6 +73,8 @@ const schema = new mongoose.Schema(
       enum: ['full_refund', 'partial_refund', 'no_adjustment', 'pending_review'],
     },
     adjustmentPaise: { type: Number, immutable: true, min: 0, validate: Number.isSafeInteger },
+    deliveryDetailsBefore: { type: deliveryDetailsSchema, immutable: true },
+    deliveryDetailsAfter: { type: deliveryDetailsSchema, immutable: true },
     occurredAt: { type: Date, required: true, immutable: true },
   },
   { collection: 'fulfillmentEvents', timestamps: false, strict: 'throw' },
@@ -76,6 +88,7 @@ schema.pre('save', function authorizeDeliveryExceptionEvent() {
       'delivery_retry',
       'delivery_closure',
       'delivery_financial_resolution',
+      'delivery_details_corrected',
     ].includes(this.eventType)
   )
     consumeLifecycleWrite(this, {
