@@ -606,12 +606,17 @@ suite('persisted administrator financial and product reports', () => {
     });
     expect(report.groups).toHaveLength(3);
 
+    const financialEventDate = getBusinessDateTime(acceptedAt).businessDate;
     const sales = await createAdminReportsService({ clock: reportClock }).sales({
-      from: selectedDate,
-      to: selectedDate,
+      from: financialEventDate,
+      to: financialEventDate,
       groupBy: 'day',
     });
-    expect(sales.groups[0]).toMatchObject({
+    const financialEventGroup = sales.groups.find(
+      (group) => group.from === financialEventDate && group.to === financialEventDate,
+    );
+    expect(financialEventGroup).toBeDefined();
+    expect(financialEventGroup).toMatchObject({
       acceptedCommercial: {
         acceptedPurchaseCount: 1,
         merchandisePaise: 12000,
