@@ -11337,6 +11337,10 @@ suite('real persisted cart business integration', () => {
       confirmation,
     );
     const detail = await Order.findOne({ orderId: pending.orderId }).lean();
+    const expectedProductName = products[0].product.name;
+    const expectedVariantName = products[0].product.variants.find(
+      (variant) => variant.id === products[0].variantId,
+    ).name;
     const protectedSubmission = await PurchaseSubmission.findOne({ orderId: pending.orderId });
     protectedSubmission.outcome = 'accepted';
     await expect(protectedSubmission.save()).rejects.toThrow(/authorized domain transaction/u);
@@ -11406,11 +11410,14 @@ suite('real persisted cart business integration', () => {
         unitPricePaise: detail.termsSnapshot.lines[0].unitPricePaise,
         lineTotalPaise: detail.termsSnapshot.lines[0].lineTotalPaise,
         product: {
-          productName: detail.termsSnapshot.lines[0].product.productName,
-          variantName: detail.termsSnapshot.lines[0].product.variantName,
+          productName: expectedProductName,
+          variantName: expectedVariantName,
         },
       },
     ]);
+    expect(byId.body.data.items[0].product).not.toHaveProperty('productRef');
+    expect(byId.body.data.items[0].product).not.toHaveProperty('ingredients');
+    expect(byId.body.data.items[0].product).not.toHaveProperty('productId');
     expect(history.body.data.items[0]).not.toHaveProperty('items');
     const foreign = await makePrincipal('customer');
     const foreignClient = request.agent(app).set('Cookie', `gm_customer_access=${foreign.token}`);
