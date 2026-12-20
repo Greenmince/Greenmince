@@ -41,6 +41,10 @@ function mapProducts(lines, transform) {
   if (!Array.isArray(lines) || !lines.length || lines.length > MAX_ORDER_LINES)
     throw inconsistent();
   return lines.map((line) => {
+    // Customer detail starts from a hydrated Order document. Mongoose line
+    // subdocuments expose schema fields through getters, which object spread
+    // does not copy. Normalize before any snapshot transform spreads a line.
+    if (typeof line?.toObject === 'function') line = line.toObject();
     if (
       (line.type === 'weekly' && line.selections?.length !== 5) ||
       (line.type === 'combo' && (!line.components?.length || line.components.length > 20))

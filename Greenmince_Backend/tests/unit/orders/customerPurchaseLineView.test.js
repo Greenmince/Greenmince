@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { customerPurchaseLineView } from '../../../src/modules/orders/purchaseSnapshots.js';
+import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
+import {
+  customerPurchaseLineView,
+  expandPurchaseSnapshots,
+} from '../../../src/modules/orders/purchaseSnapshots.js';
+import Order from '../../../src/models/Order.js';
+import { digestCartValue } from '../../../src/utils/cart/cartSelection.js';
 
 const product = {
   productName: 'Historical greens',
@@ -15,6 +22,91 @@ const product = {
 };
 
 describe('customer purchase line view', () => {
+  it('preserves fields from a hydrated Mongoose purchase line before building customer detail', async () => {
+    const orderId = randomUUID();
+    const customerId = new mongoose.Types.ObjectId();
+    const productId = new mongoose.Types.ObjectId();
+    const variantId = randomUUID();
+    const productSnapshot = {
+      productId,
+      variantId,
+      productName: 'Historical greens',
+      variantName: '500 g pack',
+      sellingAmount: '500',
+      sellingUnit: 'g',
+      sellingBaseQuantity: 500_000,
+      sellingBaseUnit: 'mg',
+      dietaryClassification: 'vegetarian',
+      allergenStatus: 'unknown',
+      allergens: [],
+      compositionRevision: 'original-composition',
+      ingredients: [],
+    };
+    const compositionKey = digestCartValue(productSnapshot);
+    const productRef = `0.${digestCartValue({ orderId, compositionKey })}`;
+    const lineId = randomUUID();
+    const order = new Order({
+      orderId,
+      customerId,
+      termsSnapshot: {
+        compositionVersion: 2,
+        lines: [
+          {
+            lineId,
+            type: 'daily',
+            sourceId: randomUUID(),
+            sourceRevision: 'original-price-revision',
+            quantity: 2,
+            unitPricePaise: 1250,
+            lineTotalPaise: 2500,
+            displayName: 'Historical daily item',
+            deliveryDate: '2026-12-22',
+            slot: 'morning',
+            productRef,
+          },
+        ],
+      },
+    });
+    const spreadLine = { ...order.termsSnapshot.lines[0] };
+    expect(spreadLine).not.toHaveProperty('lineId');
+    expect(spreadLine).not.toHaveProperty('quantity');
+
+    const expanded = await expandPurchaseSnapshots(
+      order,
+      [
+        {
+          orderId,
+          customerId,
+          compositionVersion: 2,
+          deliveryDate: '2026-12-22',
+          slot: 'morning',
+          items: [
+            {
+              productId,
+              variantId,
+              productRef,
+              quantity: 2,
+              compositionKey,
+              sources: [{ lineId, offerType: 'daily', units: 2 }],
+            },
+          ],
+        },
+      ],
+      null,
+      {
+        snapshotBuckets: [{ orderId, customerId, bucket: 0, products: [productSnapshot] }],
+      },
+    );
+    const line = expanded.lines[0];
+
+    expect(line).toMatchObject({ quantity: 2, unitPricePaise: 1250, lineTotalPaise: 2500 });
+    expect(customerPurchaseLineView(line)).toMatchObject({
+      originalQuantity: 2,
+      lineTotalPaise: 2500,
+      product: { productName: 'Historical greens' },
+    });
+  });
+
   it('returns daily historical commercial details without internal snapshot fields', () => {
     const view = customerPurchaseLineView({
       lineId: 'daily-line',
