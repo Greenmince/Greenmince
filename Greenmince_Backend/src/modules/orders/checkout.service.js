@@ -1,4 +1,8 @@
-import { persistPurchaseDocuments, expandPurchaseSnapshots } from './purchaseSnapshots.js';
+import {
+  persistPurchaseDocuments,
+  expandPurchaseSnapshots,
+  customerPurchaseLineView,
+} from './purchaseSnapshots.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import AuditLog from '../../models/AuditLog.js';
 import CapacityAuthority from '../../models/CapacityAuthority.js';
@@ -43,7 +47,10 @@ import { capacitySourcesForFulfillments, prepareOrderFoundation } from './orderP
 import { createCapacityAllocationService } from './capacityAllocation.service.js';
 import { checkedAdd, checkedSubtract } from './orderCalculations.js';
 import { authorizeLifecycleWrite } from './lifecyclePersistence.js';
-import { PAYMENT_RESERVATION_WINDOW_MS } from '../../constants/order.constants.js';
+import {
+  PAYMENT_RESERVATION_WINDOW_MS,
+  MAX_ORDER_FULFILLMENTS,
+} from '../../constants/order.constants.js';
 import {
   allocateOrderNumberInTransaction,
   ensureOrderCounter,
@@ -2688,7 +2695,10 @@ export function createCheckoutService({
       M.Cancellation.find({ orderId }).sort({ occurredAt: 1 }).limit(500).lean(),
       M.FinancialAdjustment.find({ orderId }).sort({ occurredAt: 1 }).limit(500).lean(),
       M.RefundObligation.find({ orderId }).sort({ createdAt: 1 }).limit(500).lean(),
-      M.Fulfillment.find({ orderId }).sort({ deliveryDate: 1, slot: 1 }).limit(100).lean(),
+      M.Fulfillment.find({ orderId })
+        .sort({ deliveryDate: 1, slot: 1 })
+        .limit(MAX_ORDER_FULFILLMENTS + 1)
+        .lean(),
       M.CodCollection.find({ orderId })
         .sort({ collectionId: 1, collectionVersion: 1 })
         .limit(500)
@@ -2720,6 +2730,13 @@ export function createCheckoutService({
         .limit(500)
         .lean(),
     ]);
+    if (fulfillments.length > MAX_ORDER_FULFILLMENTS)
+      throw fail(
+        'Purchase detail exceeds its supported history bound.',
+        409,
+        'PURCHASE_SNAPSHOT_INCONSISTENT',
+      );
+    const historical = await expandPurchaseSnapshots(order, fulfillments, null);
     const cancelledByLine = new Map();
     for (const cancellation of cancellations) {
       for (const change of cancellation.changes.lineChanges ?? []) {
@@ -2780,6 +2797,98 @@ export function createCheckoutService({
         overcollectionPaise: Math.max(0, collectedPaise - expectedPaise),
       };
     });
+    const cancellation = {
+      originalPayablePaise: order.termsSnapshot.financial.totalPaise,
+      adjustedPayablePaise: checkedSubtract(
+        order.termsSnapshot.financial.totalPaise,
+        adjustments.reduce((sum, item) => checkedAdd(sum, item.payableReductionPaise), 0),
+      ),
+      ...(order.paymentMethod === 'cod'
+        ? {
+            codOutstandingPaise: collectionSummaries.reduce(
+              (sum, item) => checkedAdd(sum, item.outstandingPaise),
+              0,
+            ),
+          }
+        : {}),
+      parentStatus: order.status,
+      lines: order.termsSnapshot.lines.map((line) => {
+        const cancelled = cancelledByLine.get(line.lineId) ?? { quantity: 0, dates: new Map() };
+        const weekly = line.type === 'weekly';
+        const remainingByDate = weekly
+          ? line.selections.map((selection) => ({
+              deliveryDate: selection.deliveryDate,
+              quantity: line.quantity - (cancelled.dates.get(selection.deliveryDate) ?? 0),
+            }))
+          : [];
+        const fullyCancelledWeeklyQuantity = weekly
+          ? Math.min(...remainingByDate.map((item) => line.quantity - item.quantity))
+          : 0;
+        return {
+          lineId: line.lineId,
+          originalQuantity: line.quantity,
+          cancelledQuantity: weekly ? fullyCancelledWeeklyQuantity : cancelled.quantity,
+          remainingQuantity: weekly
+            ? line.quantity - fullyCancelledWeeklyQuantity
+            : line.quantity - cancelled.quantity,
+          ...(weekly
+            ? {
+                availableCompletePackageQuantity: Math.min(
+                  ...remainingByDate.map((item) => item.quantity),
+                ),
+                remainingByDate,
+              }
+            : {}),
+        };
+      }),
+      ...(order.paymentMethod === 'cod'
+        ? {
+            fulfillmentAdjustments: adjustments.flatMap((item) =>
+              item.allocations.map((allocation) => ({
+                fulfillmentId: allocation.fulfillmentId,
+                codObligationReductionPaise: allocation.codObligationReductionPaise,
+                remainingCodObligationPaise: allocation.remainingCodObligationPaise,
+              })),
+            ),
+            collections: collectionSummaries,
+          }
+        : {}),
+      refundObligations: refundObligations.map((item) => ({
+        status: item.status,
+        source: item.source,
+        amountPaise: item.amountPaise,
+        currency: item.currency,
+        allocations: item.allocations,
+      })),
+      fulfillmentStates: collectionSummaries.map(
+        ({ fulfillmentId, deliveryDate, slot, status, deliveryDetails }) => ({
+          fulfillmentId,
+          deliveryDate,
+          slot,
+          status,
+          deliveryDetails,
+        }),
+      ),
+      deliveryOutcomes: operationalEvents.map((event) => ({
+        fulfillmentId: event.fulfillmentId,
+        ...(event.customerSafeReason ? { reason: event.customerSafeReason } : {}),
+        occurredAt: event.occurredAt,
+        ...(event.attemptNumber ? { attemptNumber: event.attemptNumber } : {}),
+        resultingStatus: event.resultingStatus,
+        financialReconciliation: event.financialReconciliation,
+        financialTreatment: event.financialTreatment,
+        adjustmentPaise: event.adjustmentPaise,
+        ...(event.eventType === 'delivery_closure'
+          ? {
+              reason:
+                event.responsibility === 'greenmince'
+                  ? 'Delivery could not be completed. Your refund is pending.'
+                  : 'Delivery could not be completed. Your payment outcome is under review.',
+            }
+          : {}),
+      })),
+    };
+    const cancellationByLine = new Map(cancellation.lines.map((line) => [line.lineId, line]));
     return {
       ...purchase,
       payment: {
@@ -2814,97 +2923,15 @@ export function createCheckoutService({
           capturedAt: event.authoritativeAt,
           discoveredAt: event.discoveredAt,
         })),
-      cancellation: {
-        originalPayablePaise: order.termsSnapshot.financial.totalPaise,
-        adjustedPayablePaise: checkedSubtract(
-          order.termsSnapshot.financial.totalPaise,
-          adjustments.reduce((sum, item) => checkedAdd(sum, item.payableReductionPaise), 0),
-        ),
-        ...(order.paymentMethod === 'cod'
-          ? {
-              codOutstandingPaise: collectionSummaries.reduce(
-                (sum, item) => checkedAdd(sum, item.outstandingPaise),
-                0,
-              ),
-            }
-          : {}),
-        parentStatus: order.status,
-        lines: order.termsSnapshot.lines.map((line) => {
-          const cancelled = cancelledByLine.get(line.lineId) ?? { quantity: 0, dates: new Map() };
-          const weekly = line.type === 'weekly';
-          const remainingByDate = weekly
-            ? line.selections.map((selection) => ({
-                deliveryDate: selection.deliveryDate,
-                quantity: line.quantity - (cancelled.dates.get(selection.deliveryDate) ?? 0),
-              }))
-            : [];
-          const fullyCancelledWeeklyQuantity = weekly
-            ? Math.min(...remainingByDate.map((item) => line.quantity - item.quantity))
-            : 0;
-          return {
-            lineId: line.lineId,
-            originalQuantity: line.quantity,
-            cancelledQuantity: weekly ? fullyCancelledWeeklyQuantity : cancelled.quantity,
-            remainingQuantity: weekly
-              ? line.quantity - fullyCancelledWeeklyQuantity
-              : line.quantity - cancelled.quantity,
-            ...(weekly
-              ? {
-                  availableCompletePackageQuantity: Math.min(
-                    ...remainingByDate.map((item) => item.quantity),
-                  ),
-                  remainingByDate,
-                }
-              : {}),
-          };
-        }),
-        ...(order.paymentMethod === 'cod'
-          ? {
-              fulfillmentAdjustments: adjustments.flatMap((item) =>
-                item.allocations.map((allocation) => ({
-                  fulfillmentId: allocation.fulfillmentId,
-                  codObligationReductionPaise: allocation.codObligationReductionPaise,
-                  remainingCodObligationPaise: allocation.remainingCodObligationPaise,
-                })),
-              ),
-              collections: collectionSummaries,
-            }
-          : {}),
-        refundObligations: refundObligations.map((item) => ({
-          status: item.status,
-          source: item.source,
-          amountPaise: item.amountPaise,
-          currency: item.currency,
-          allocations: item.allocations,
-        })),
-        fulfillmentStates: collectionSummaries.map(
-          ({ fulfillmentId, deliveryDate, slot, status, deliveryDetails }) => ({
-            fulfillmentId,
-            deliveryDate,
-            slot,
-            status,
-            deliveryDetails,
-          }),
-        ),
-        deliveryOutcomes: operationalEvents.map((event) => ({
-          fulfillmentId: event.fulfillmentId,
-          ...(event.customerSafeReason ? { reason: event.customerSafeReason } : {}),
-          occurredAt: event.occurredAt,
-          ...(event.attemptNumber ? { attemptNumber: event.attemptNumber } : {}),
-          resultingStatus: event.resultingStatus,
-          financialReconciliation: event.financialReconciliation,
-          financialTreatment: event.financialTreatment,
-          adjustmentPaise: event.adjustmentPaise,
-          ...(event.eventType === 'delivery_closure'
-            ? {
-                reason:
-                  event.responsibility === 'greenmince'
-                    ? 'Delivery could not be completed. Your refund is pending.'
-                    : 'Delivery could not be completed. Your payment outcome is under review.',
-              }
-            : {}),
-        })),
-      },
+      items: historical.lines.map((line) => {
+        const state = cancellationByLine.get(line.lineId);
+        return customerPurchaseLineView(line, {
+          cancelledQuantity: state?.cancelledQuantity ?? 0,
+          remainingByDate: state?.remainingByDate ?? [],
+          weeklyAllocations: order.termsSnapshot.financial.weeklyAllocations?.[line.lineId],
+        });
+      }),
+      cancellation,
     };
   }
 

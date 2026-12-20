@@ -1374,6 +1374,17 @@ suite('administrator catalog masters on isolated replica set', () => {
       { version: 11 },
     );
     expect(archivedProduct.status).toBe(204);
+    const archivedState = await Product.findById(productId).lean();
+    const editArchived = await asAdmin(
+      agent,
+      principal,
+      'patch',
+      `/api/v1/admin/products/${productId}`,
+      { version: archivedState.__v },
+    ).send({ name: 'Must remain archived' });
+    expect(editArchived.status).toBe(409);
+    expect(editArchived.body.code).toBe('RESOURCE_ARCHIVED');
+    expect((await Product.findById(productId).lean()).name).toBe(archivedState.name);
     expect(
       (await request(testApp()).get(`/api/v1/catalog/products/${publicProduct.slug}`)).status,
     ).toBe(404);

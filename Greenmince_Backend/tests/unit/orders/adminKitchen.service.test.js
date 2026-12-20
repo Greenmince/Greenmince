@@ -40,6 +40,40 @@ describe('capacity source reconciliation', () => {
       itemCommitmentMap([fulfillment], [{ ...allocation, demandQuantity: undefined }]),
     ).toThrowError(expect.objectContaining({ code: 'KITCHEN_CAPACITY_INCONSISTENT' }));
   });
+
+  it('rejects committed kitchen demand that exceeds its consumed source quantity', () => {
+    const fulfillment = {
+      fulfillmentId: '00000000-0000-4000-8000-000000000001',
+      orderId: '00000000-0000-4000-8000-000000000002',
+      deliveryDate: '2026-12-21',
+      items: [{ productId: 'p1', variantId: 'v1', quantity: 2 }],
+    };
+    const allocation = {
+      orderId: fulfillment.orderId,
+      productId: 'p1',
+      variantId: 'v1',
+      deliveryDate: fulfillment.deliveryDate,
+      demandQuantity: 2,
+      reservedQuantity: 0,
+      consumedQuantity: 2,
+      releasedQuantity: 0,
+      committedQuantity: 2,
+      fulfillmentSources: [
+        {
+          fulfillmentId: fulfillment.fulfillmentId,
+          quantity: 2,
+          reservedQuantity: 0,
+          consumedQuantity: 1,
+          releasedQuantity: 1,
+          committedQuantity: 2,
+        },
+      ],
+    };
+
+    expect(() => itemCommitmentMap([fulfillment], [allocation])).toThrowError(
+      expect.objectContaining({ code: 'KITCHEN_CAPACITY_INCONSISTENT', statusCode: 409 }),
+    );
+  });
 });
 
 function serviceWithCandidateCount(count) {

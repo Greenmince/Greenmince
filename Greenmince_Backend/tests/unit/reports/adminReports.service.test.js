@@ -151,6 +151,75 @@ describe('administrator reports service', () => {
     });
   });
 
+  it('rejects disagreement between persisted payment and verified capture event amounts', async () => {
+    const capturedAt = new Date('2026-12-15T01:00:00.000Z');
+    const service = createAdminReportsService({
+      transaction: (work) => work({}),
+      orderModel: emptyModel(),
+      fulfillmentModel: emptyModel(),
+      paymentModel: modelWith([
+        {
+          orderId: 'order-1',
+          paymentId: 'payment-1',
+          status: 'captured',
+          verifiedAmountPaise: 1000,
+          capturedAt,
+          verifiedAt: capturedAt,
+          createdAt: capturedAt,
+        },
+      ]),
+      paymentEventModel: modelWith([
+        {
+          orderId: 'order-1',
+          paymentId: 'payment-1',
+          eventType: 'capture_verified',
+          amountPaise: 900,
+          occurredAt: capturedAt,
+          verifiedAt: capturedAt,
+        },
+      ]),
+      adjustmentModel: emptyModel(),
+      refundModel: emptyModel(),
+      cancellationModel: emptyModel(),
+      snapshotModel: emptyModel(),
+      userModel: emptyModel(),
+      clock: () => new Date('2026-12-19T18:30:00.000Z'),
+    });
+
+    await expect(
+      service.sales({ from: '2026-12-15', to: '2026-12-15', groupBy: 'day' }),
+    ).rejects.toMatchObject({ code: 'REPORT_FINANCIAL_INCONSISTENT', statusCode: 409 });
+  });
+
+  it('rejects a purchase cohort over its report bound before loading report rows', async () => {
+    const countQuery = {
+      session: () => countQuery,
+      maxTimeMS: async () => 5001,
+    };
+    const orderModel = {
+      countDocuments: vi.fn(() => countQuery),
+      find: vi.fn(),
+    };
+    const service = createAdminReportsService({
+      transaction: (work) => work({}),
+      orderModel,
+      fulfillmentModel: emptyModel(),
+      paymentModel: emptyModel(),
+      paymentEventModel: emptyModel(),
+      adjustmentModel: emptyModel(),
+      refundModel: emptyModel(),
+      cancellationModel: emptyModel(),
+      snapshotModel: emptyModel(),
+      userModel: emptyModel(),
+      clock: () => new Date('2026-12-19T18:30:00.000Z'),
+    });
+
+    await expect(
+      service.sales({ from: '2026-12-15', to: '2026-12-15', groupBy: 'day' }),
+    ).rejects.toMatchObject({ code: 'REPORT_RESOURCE_LIMIT', statusCode: 503 });
+    expect(orderModel.find).not.toHaveBeenCalled();
+  });
+
   it('returns an empty bounded product page without catalog reads', async () => {
     const { service } = emptyService();
     const report = await service.products({

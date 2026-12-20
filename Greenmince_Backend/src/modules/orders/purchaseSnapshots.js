@@ -15,7 +15,7 @@ import PurchaseSnapshotBucket, {
 import { digestCartValue } from '../../utils/cart/cartSelection.js';
 import { AppError } from '../../utils/AppError.js';
 import { authorizeLifecycleWrite } from './lifecyclePersistence.js';
-import { checkedAdd, checkedMultiply } from './orderCalculations.js';
+import { allocateWeeklyPackage, checkedAdd, checkedMultiply } from './orderCalculations.js';
 
 const inconsistent = () =>
   new AppError(
@@ -41,6 +41,10 @@ function mapProducts(lines, transform) {
   if (!Array.isArray(lines) || !lines.length || lines.length > MAX_ORDER_LINES)
     throw inconsistent();
   return lines.map((line) => {
+    // Customer detail starts from a hydrated Order document. Mongoose line
+    // subdocuments expose schema fields through getters, which object spread
+    // does not copy. Normalize before any snapshot transform spreads a line.
+    if (typeof line?.toObject === 'function') line = line.toObject();
     if (
       (line.type === 'weekly' && line.selections?.length !== 5) ||
       (line.type === 'combo' && (!line.components?.length || line.components.length > 20))
@@ -265,6 +269,120 @@ function expandItem(item, product) {
     expandedDescriptiveFields.map((field) => [field, product[field]]),
   );
   return { ...rest, ...details, ingredients: operationalIngredients(product, item.quantity) };
+}
+
+function customerProductSnapshot(product) {
+  if (
+    !product ||
+    typeof product.productName !== 'string' ||
+    typeof product.variantName !== 'string' ||
+    typeof product.sellingAmount !== 'string' ||
+    typeof product.sellingUnit !== 'string' ||
+    !Array.isArray(product.allergens)
+  )
+    throw inconsistent();
+  return {
+    productName: product.productName,
+    variantName: product.variantName,
+    sellingAmount: product.sellingAmount,
+    sellingUnit: product.sellingUnit,
+    dietaryClassification: product.dietaryClassification,
+    allergenStatus: product.allergenStatus,
+    allergens: [...product.allergens],
+  };
+}
+
+export function customerPurchaseLineView(
+  line,
+  { cancelledQuantity = 0, remainingByDate = [], weeklyAllocations } = {},
+) {
+  if (
+    !line ||
+    !line.lineId ||
+    !['daily', 'weekly', 'combo'].includes(line.type) ||
+    !Number.isSafeInteger(line.quantity) ||
+    !Number.isSafeInteger(cancelledQuantity) ||
+    cancelledQuantity < 0 ||
+    cancelledQuantity > line.quantity ||
+    !Number.isSafeInteger(line.unitPricePaise) ||
+    !Number.isSafeInteger(line.lineTotalPaise)
+  )
+    throw inconsistent();
+
+  const common = {
+    lineId: line.lineId,
+    type: line.type,
+    displayName: line.displayName,
+    originalQuantity: line.quantity,
+    cancelledQuantity,
+    remainingQuantity: line.quantity - cancelledQuantity,
+    unitPricePaise: line.unitPricePaise,
+    lineTotalPaise: line.lineTotalPaise,
+  };
+  if (line.type === 'daily') {
+    return {
+      ...common,
+      deliveryDate: line.deliveryDate,
+      slot: line.slot,
+      product: customerProductSnapshot(line.product),
+    };
+  }
+  if (line.type === 'weekly') {
+    const selections = line.selections?.map((selection) => ({
+      deliveryDate: selection.deliveryDate,
+      slot: selection.slot,
+      unitsPerOffer: selection.unitsPerOffer,
+      product: customerProductSnapshot(selection.product),
+    }));
+    if (!selections || selections.length !== 5) throw inconsistent();
+    const allocationSource =
+      line.weeklyDailyAllocations?.length === 5
+        ? line.weeklyDailyAllocations
+        : weeklyAllocations?.length === 5
+          ? weeklyAllocations
+          : allocateWeeklyPackage(
+              line.unitPricePaise,
+              selections.map((selection) => selection.deliveryDate),
+              line.quantity,
+            );
+    const allocations = allocationSource.map(
+      ({ deliveryDate, unitMerchandisePaise, merchandisePaise }) => ({
+        deliveryDate,
+        unitMerchandisePaise,
+        merchandisePaise,
+      }),
+    );
+    if (
+      allocations.length !== 5 ||
+      allocations.reduce((sum, item) => checkedAdd(sum, item.merchandisePaise), 0) !==
+        line.lineTotalPaise ||
+      selections.some(
+        (selection, index) => selection.deliveryDate !== allocations[index].deliveryDate,
+      )
+    )
+      throw inconsistent();
+    return {
+      ...common,
+      deliveryWeek: line.deliveryWeek,
+      mealPeriod: line.mealPeriod,
+      selections,
+      dailyAllocations: allocations,
+      remainingByDate: remainingByDate.map(({ deliveryDate, quantity }) => ({
+        deliveryDate,
+        quantity,
+      })),
+    };
+  }
+  if (!line.components?.length || line.components.length > 20) throw inconsistent();
+  return {
+    ...common,
+    deliveryDate: line.deliveryDate,
+    slot: line.slot,
+    components: line.components.map((component) => ({
+      quantityPerOffer: component.quantityPerOffer,
+      product: customerProductSnapshot(component.product),
+    })),
+  };
 }
 
 export function resolveEffectiveDeliveryDetails(group) {

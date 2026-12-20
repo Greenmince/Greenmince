@@ -1479,6 +1479,36 @@ suite('administrator scheduling on isolated replica set', () => {
     expect(publishedRecurring.status).toBe('published');
   });
 
+  it('rejects stale menu publication without changing the persisted draft', async () => {
+    const actor = new mongoose.Types.ObjectId();
+    const { product, variantId } = await makeMealProduct(actor);
+    const deliveryDate = getNextBusinessDate(new Date());
+    const requestContext = serviceRequest(actor);
+    const draft = await adminService.createMenuDraft({
+      input: {
+        kind: 'date',
+        deliveryDate,
+        mealPeriod: 'breakfast',
+        offerings: [{ productId: String(product._id), variantId, displayOrder: 0 }],
+      },
+      request: requestContext,
+    });
+
+    await expect(
+      adminService.publishMenu({
+        id: draft.id,
+        expectedVersion: draft.version + 1,
+        request: requestContext,
+      }),
+    ).rejects.toMatchObject({ code: 'SCHEDULING_CONFLICT', statusCode: 409 });
+
+    expect(await MenuSchedule.findById(draft.id).lean()).toMatchObject({
+      status: 'draft',
+      __v: draft.version,
+    });
+    expect(await AuditLog.countDocuments({ targetType: 'menu_schedule' })).toBe(1);
+  });
+
   it('resolves authoritative default-open controls, independent global closures, scoped closures, and exact weekend exceptions', async () => {
     const actor = new mongoose.Types.ObjectId();
     const requestContext = serviceRequest(actor);
