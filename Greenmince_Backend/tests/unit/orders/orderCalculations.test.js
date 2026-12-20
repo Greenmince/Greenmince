@@ -260,4 +260,63 @@ describe('order integer-paise calculations', () => {
       }),
     ).toThrow(/must belong to one fulfillment/u);
   });
+
+  it('rejects mismatched historical line values, schedule attribution and fee overflow', () => {
+    const daily = {
+      lineId: id(1),
+      type: 'daily',
+      quantity: 2,
+      unitPricePaise: 500,
+      lineTotalPaise: 999,
+      deliveryDate: dates[0],
+      slot: 'morning',
+    };
+    const group = {
+      fulfillmentId: id(10),
+      suffix: 'F01',
+      deliveryDate: dates[0],
+      slot: 'morning',
+      sources: [{ lineId: id(1) }],
+    };
+    const validLine = { ...daily, lineTotalPaise: 1000 };
+    const base = {
+      lines: [validLine],
+      groups: [group],
+      deliveryFeeStatus: 'verified',
+      deliveryFees: { [id(10)]: 0 },
+      paymentMethod: 'online',
+      taxTreatment: 'configured',
+    };
+
+    expect(() => calculateOrderFinancials({ ...base, lines: [daily] })).toThrow(
+      /line total does not match/u,
+    );
+    expect(() =>
+      calculateOrderFinancials({
+        ...base,
+        groups: [{ ...group, slot: 'evening' }],
+      }),
+    ).toThrow(/does not match its accepted schedule/u);
+    expect(() =>
+      calculateOrderFinancials({
+        ...base,
+        lines: [
+          validLine,
+          { ...validLine, lineId: id(2), deliveryDate: dates[1], slot: 'evening' },
+        ],
+        groups: [
+          group,
+          {
+            ...group,
+            fulfillmentId: id(11),
+            suffix: 'F02',
+            deliveryDate: dates[1],
+            slot: 'evening',
+            sources: [{ lineId: id(2) }],
+          },
+        ],
+        deliveryFees: { [id(10)]: Number.MAX_SAFE_INTEGER, [id(11)]: 1 },
+      }),
+    ).toThrow(/safe integer/u);
+  });
 });

@@ -11395,6 +11395,23 @@ suite('real persisted cart business integration', () => {
     const byNumber = await client.get(`/api/v1/users/me/purchases/by-number/${detail.orderNumber}`);
     expect(byNumber.status).toBe(200);
     expect(byNumber.body.data.orderId).toBe(pending.orderId);
+    const byId = await client.get(`/api/v1/users/me/purchases/${pending.orderId}`);
+    expect(byId.status).toBe(200);
+    expect(byNumber.body.data.items).toEqual(byId.body.data.items);
+    expect(byId.body.data.items).toMatchObject([
+      {
+        type: 'daily',
+        displayName: detail.termsSnapshot.lines[0].displayName,
+        originalQuantity: detail.termsSnapshot.lines[0].quantity,
+        unitPricePaise: detail.termsSnapshot.lines[0].unitPricePaise,
+        lineTotalPaise: detail.termsSnapshot.lines[0].lineTotalPaise,
+        product: {
+          productName: detail.termsSnapshot.lines[0].product.productName,
+          variantName: detail.termsSnapshot.lines[0].product.variantName,
+        },
+      },
+    ]);
+    expect(history.body.data.items[0]).not.toHaveProperty('items');
     const foreign = await makePrincipal('customer');
     const foreignClient = request.agent(app).set('Cookie', `gm_customer_access=${foreign.token}`);
     expect(

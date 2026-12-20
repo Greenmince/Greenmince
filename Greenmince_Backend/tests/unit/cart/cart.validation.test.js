@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   addDailyCartSchema,
   patchCartLineSchema,
@@ -42,6 +42,8 @@ describe('cart request validation', () => {
 });
 
 describe('cart persistence bounds and version tags', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it('requires unique line identities and rejects more than 100 lines', async () => {
     const base = {
       customerId: '507f1f77bcf86cd799439011',
@@ -86,5 +88,39 @@ describe('cart persistence bounds and version tags', () => {
       version: 4,
     });
     expect(service.parseVersion('"4"')).toBeNull();
+  });
+
+  it('treats an expired cart as empty without extending or mutating its generation', async () => {
+    const now = new Date('2026-12-20T10:00:00.000Z');
+    const customerId = '507f1f77bcf86cd799439011';
+    const expired = {
+      customerId,
+      cartId: '26b9a913-3d18-467f-9ddc-4b94d5a950b1',
+      __v: 7,
+      expiresAt: new Date(now.getTime() - 1),
+      lines: [],
+    };
+    const findOne = vi.spyOn(Cart, 'findOne').mockResolvedValue(expired);
+    const updateOne = vi.spyOn(Cart.collection, 'updateOne');
+    const service = createCartService({
+      clock: () => now,
+      schedulingService: { getStatus: async () => ({ warnings: [] }) },
+      addressesService: {
+        list: async () => ({ addresses: [], defaultAddressId: null, version: 0 }),
+      },
+    });
+
+    const result = await service.get(customerId, { explicitActivity: true });
+
+    expect(result).toMatchObject({
+      cartId: expired.cartId,
+      version: 7,
+      expired: true,
+      lines: [],
+      capacityReserved: false,
+      purchaseAcceptanceGuaranteed: false,
+    });
+    expect(findOne).toHaveBeenCalledTimes(1);
+    expect(updateOne).not.toHaveBeenCalled();
   });
 });

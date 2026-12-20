@@ -33,6 +33,7 @@ import {
 import { createCapacityAllocationService } from '../../../src/modules/orders/capacityAllocation.service.js';
 import { createFulfillmentLifecycleService } from '../../../src/modules/orders/fulfillmentLifecycle.service.js';
 import { createAdminOrdersService } from '../../../src/modules/orders/adminOrders.service.js';
+import { createCheckoutService } from '../../../src/modules/orders/checkout.service.js';
 import { createAdminFulfillmentsService } from '../../../src/modules/orders/adminFulfillments.service.js';
 import {
   calculateBsonSize,
@@ -1126,6 +1127,17 @@ suite('persisted order and fulfillment foundation', () => {
       group.items[0].toObject().ingredients,
     );
     expect(await PurchaseSnapshotBucket.countDocuments({ orderId: parent.orderId })).toBe(0);
+    const customerDetail = await createCheckoutService({
+      cartService: {},
+      deliveryService: {},
+      clock,
+    }).getOwned(parent.customerId, parent.orderId);
+    expect(customerDetail.items[0]).toMatchObject({
+      type: 'daily',
+      displayName: legacy.order.termsSnapshot.lines[0].displayName,
+      product: { productName: legacy.order.termsSnapshot.lines[0].product.productName },
+    });
+    expect(JSON.stringify(customerDetail.items)).not.toMatch(/ingredients|productRef|productId/u);
     const daily = legacy.order.termsSnapshot.lines[0];
     const revised = {
       ...daily.product,
@@ -1209,6 +1221,36 @@ suite('persisted order and fulfillment foundation', () => {
     expect(result.fulfillments.at(-1).financialAllocation.merchandisePaise).toBe(12_345 * 2);
     expect(result.fulfillments.at(-2).financialAllocation.merchandisePaise).toBe(14_000);
     const adminDetail = await createAdminOrdersService({ clock }).detail(result.order.orderId);
+    const customerService = createCheckoutService({ cartService: {}, deliveryService: {}, clock });
+    const customerById = await customerService.getOwned(
+      result.order.customerId,
+      result.order.orderId,
+    );
+    const customerByNumber = await customerService.getOwnedByOrderNumber(
+      result.order.customerId,
+      result.order.orderNumber,
+    );
+    expect(customerByNumber.items).toEqual(customerById.items);
+    expect(customerById.items).toMatchObject([
+      {
+        type: 'weekly',
+        unitPricePaise: 35_003,
+        lineTotalPaise: 70_006,
+        dailyAllocations: expect.arrayContaining([
+          { deliveryDate: dates[0], unitMerchandisePaise: 7001, merchandisePaise: 14_002 },
+        ]),
+      },
+      { type: 'combo', unitPricePaise: 12_345, lineTotalPaise: 24_690 },
+    ]);
+    expect(JSON.stringify(customerById.items)).not.toMatch(
+      /ingredients|productRef|productId|sourceId/u,
+    );
+    expect((await customerService.getHistory(result.order.customerId)).items[0]).not.toHaveProperty(
+      'items',
+    );
+    expect((await Order.findOne({ orderId: result.order.orderId }).lean()).status).toBe(
+      result.order.status,
+    );
     expect(adminDetail.commercial.lines[0]).toMatchObject({
       type: 'weekly',
       quantity: 2,

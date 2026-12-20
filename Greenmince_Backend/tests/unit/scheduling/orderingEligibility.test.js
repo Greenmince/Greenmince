@@ -491,6 +491,20 @@ describe('delivery dates, catalog restrictions, and operational state', () => {
     ).toContain('ORDERING_NOT_OPEN');
   });
 
+  it('fails closed when a resolved operational snapshot omits one meal-period decision', () => {
+    const result = evaluateAt({
+      policy: 'breakfast',
+      slots: ['morning'],
+      operational: openOperations({ mealPeriodAcceptance: { breakfast: true, lunch: true } }),
+    });
+
+    expect(result).toMatchObject({ eligible: false, operational: { resolved: false } });
+    expect(result.reasonCodes).toContain('ELIGIBILITY_INPUTS_UNRESOLVED');
+    expect(() =>
+      evaluateAt({ operational: openOperations({ internalReason: 'do not expose' }) }),
+    ).toThrow(TypeError);
+  });
+
   it('applies primary ancestor and product/variant restrictions without promotional bypass', () => {
     const parentClosed = evaluateAt({
       primaryCategoryPath: [activeCategory(), activeCategory({ orderAcceptanceEnabled: false })],

@@ -366,6 +366,30 @@ describe('order preparation and production demand', () => {
       ]),
     );
   });
+
+  it('coalesces repeated item rows within one fulfillment without merging its source identity', () => {
+    const fulfillmentId = randomUUID();
+    const result = capacitySourcesForFulfillments([
+      {
+        fulfillmentId,
+        deliveryDate: dates[0],
+        items: [
+          { productId, variantId, quantity: 2 },
+          { productId, variantId, quantity: 3 },
+        ],
+      },
+    ]);
+
+    expect(result).toEqual([
+      {
+        productId: String(productId),
+        variantId,
+        deliveryDate: dates[0],
+        fulfillmentId,
+        quantity: 5,
+      },
+    ]);
+  });
 });
 
 describe('bounded purchase composition storage', () => {
