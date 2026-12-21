@@ -129,6 +129,92 @@ describe('backend-integrated customer homepage', () => {
     expect(screen.getByText('No Special Days are listed right now')).toBeInTheDocument();
   });
 
+  it('keeps every returned category in backend order and uses an honest media fallback', async () => {
+    const categories = Array.from({ length: 8 }, (_, index) => ({
+      id: `category-${index + 1}`,
+      slug: `category-${index + 1}`,
+      name: `Category ${index + 1}`,
+      parentId: null,
+      description: '',
+      image: {
+        assetId: `catalog/category-${index + 1}`,
+        altText: `Category ${index + 1}`,
+        width: 800,
+        height: 600,
+        format: 'webp',
+      },
+      presentationStyle: 'regular',
+      featured: index === 1,
+      promotionalLabel: '',
+      displayOrder: index,
+    }));
+    vi.stubGlobal('fetch', successfulRoutes({ '/catalog/categories': envelope(categories) }));
+    renderHomepage(createTestStore());
+
+    const section = document.getElementById('shop-categories');
+    const categoryButtons = await within(section).findAllByRole('button');
+    expect(categoryButtons).toHaveLength(8);
+    expect(categoryButtons.map((button) => button.textContent)).toEqual(
+      categories.map((category) => expect.stringContaining(category.name)),
+    );
+    expect(
+      within(categoryButtons[0]).getByRole('img', { name: 'Category 1 image unavailable' }),
+    ).toBeInTheDocument();
+  });
+
+  it('renders the approved local photograph for an exact returned slug and keeps slug-based filtering', async () => {
+    const fetchMock = successfulRoutes({
+      '/catalog/categories': envelope([
+        {
+          id: 'category-fruit',
+          slug: 'cut-fruits',
+          name: 'Fresh-cut Fruits',
+          parentId: null,
+          description: '',
+          image: {
+            assetId: 'catalog/category-fruit',
+            altText: 'Fresh-cut Fruits',
+            width: 800,
+            height: 600,
+            format: 'webp',
+          },
+          presentationStyle: 'regular',
+          featured: false,
+          promotionalLabel: '',
+          displayOrder: 1,
+        },
+      ]),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderHomepage(createTestStore());
+
+    const categorySection = document.getElementById('shop-categories');
+    const category = await within(categorySection).findByRole('button', {
+      name: 'Fresh-cut Fruits',
+    });
+    const image = category.querySelector('img');
+    expect(image.getAttribute('src')).toContain('category-cut-fruits');
+    expect(image).toHaveAttribute('alt', '');
+
+    await user.click(category);
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([request]) => new URL(request.url).searchParams.get('category') === 'cut-fruits',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('shows the empty category state when the public catalogue returns no categories', async () => {
+    vi.stubGlobal('fetch', successfulRoutes({ '/catalog/categories': envelope([]) }));
+    renderHomepage(createTestStore());
+
+    expect(await screen.findByText('No categories are available right now')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Produce/ })).not.toBeInTheDocument();
+  });
+
   it('requests a selected backend category and renders the selected variant value', async () => {
     const fetchMock = successfulRoutes();
     vi.stubGlobal('fetch', fetchMock);

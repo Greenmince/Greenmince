@@ -4,14 +4,19 @@ import { resolveSafeMediaUrl } from '../../utils/media.js';
 
 export default function SafeFoodImage({
   image,
-  alt,
+  alt = 'Fresh food',
+  localImage,
   className = '',
   fallbackText = 'Food image unavailable',
 }) {
-  const source = resolveSafeMediaUrl(image);
-  const [failedSource, setFailedSource] = useState(null);
+  const backendSource = resolveSafeMediaUrl(image);
+  const [failedSources, setFailedSources] = useState(() => new Set());
+  const source =
+    (backendSource && !failedSources.has(backendSource) && backendSource) ||
+    (localImage && !failedSources.has(localImage) && localImage) ||
+    null;
 
-  if (!source || failedSource === source) {
+  if (!source) {
     return (
       <div className={`food-image-fallback ${className}`} role="img" aria-label={fallbackText}>
         <Leaf aria-hidden="true" className="size-8 text-forest/55" strokeWidth={1.4} />
@@ -23,10 +28,10 @@ export default function SafeFoodImage({
   return (
     <img
       src={source}
-      alt={alt || 'Fresh food'}
+      alt={alt}
       className={className}
       loading="lazy"
-      onError={() => setFailedSource(source)}
+      onError={() => setFailedSources((previous) => new Set(previous).add(source))}
     />
   );
 }

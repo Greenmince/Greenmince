@@ -1,24 +1,28 @@
 import { ArrowRight } from 'lucide-react';
 import SafeFoodImage from '../common/SafeFoodImage.jsx';
+import { getLocalCategoryImage } from '../../utils/categoryImages.js';
 
 export default function CategoryCard({ category, onSelect }) {
   return (
     <button
       type="button"
       onClick={() => onSelect(category.slug)}
-      className="group w-full rounded-[14px] border border-line bg-surface p-2 text-left shadow-[0_4px_18px_rgba(36,42,35,0.04)] transition-transform hover:-translate-y-0.5 focus-visible:outline-forest"
+      className="group w-full min-w-0 rounded-xl text-left focus-visible:outline-forest"
     >
-      <SafeFoodImage
-        image={category.image}
-        alt={category.image?.altText || category.name}
-        fallbackText="Category image unavailable"
-        className="aspect-[4/3] w-full rounded-xl object-cover"
-      />
-      <span className="flex items-center justify-between gap-2 px-2 pb-2 pt-3 text-sm font-semibold text-ink">
-        <span className="line-clamp-2">{category.name}</span>
+      <span className="block aspect-[4/3] overflow-hidden rounded-[12px] bg-secondary">
+        <SafeFoodImage
+          image={category.image}
+          alt=""
+          localImage={getLocalCategoryImage(category.slug)}
+          fallbackText={`${category.name} image unavailable`}
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.035] group-focus-visible:scale-[1.035] motion-reduce:transition-none"
+        />
+      </span>
+      <span className="mt-3 flex min-h-10 items-start justify-between gap-2 px-0.5 text-sm font-semibold leading-5 text-ink sm:text-base">
+        <span className="break-words">{category.name}</span>
         <ArrowRight
           aria-hidden="true"
-          className="size-4 shrink-0 text-forest transition-transform group-hover:translate-x-0.5"
+          className="mt-0.5 size-4 shrink-0 text-forest transition-transform duration-200 group-hover:translate-x-0.5 group-focus-visible:translate-x-0.5 motion-reduce:transition-none"
         />
       </span>
     </button>

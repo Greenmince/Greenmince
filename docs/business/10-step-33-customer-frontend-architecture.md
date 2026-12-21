@@ -393,11 +393,11 @@ Hero height and section vertical spacing have been reduced for mobile and deskto
 
 The hero photograph is now integrated. Additional owner-approved standalone images should be provided as follows:
 
-| Suggested filename              | Target folder                   | Intended section                                                        | Recommended size and aspect | Crop guidance                                                                                                                                                                                                                                  |
-| ------------------------------- | ------------------------------- | ----------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `category-<approved-slug>.webp` | `src/assets/images/categories/` | Each actual customer-visible category                                   | 800 × 600, 4:3              | One approved category subject per real category; keep the subject centered for card `object-fit: cover`. Do not derive a product ID or assume categories from the mockup.                                                                      |
-| `meal-<approved-name>.webp`     | `src/assets/images/meals/`      | Daily meal cards where actual menu offerings need photography           | 800 × 600, 4:3              | Photograph the approved meal composition, centered for responsive card crops. Final filenames and count depend on the actual published menu.                                                                                                   |
-| `offer-<approved-name>.webp`    | `src/assets/images/offers/`     | Published weekly, combo or Special Day offerings that lack usable media | 1200 × 800, 3:2             | One asset per owner-approved offering; keep key food subjects away from edges. Do not map files to invented database IDs or names.                                                                                                             |
+| Suggested filename              | Target folder                   | Intended section                                                        | Recommended size and aspect | Crop guidance                                                                                                                                                             |
+| ------------------------------- | ------------------------------- | ----------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `category-<approved-slug>.webp` | `src/assets/images/categories/` | Each actual customer-visible category                                   | 800 × 600, 4:3              | One approved category subject per real category; keep the subject centered for card `object-fit: cover`. Do not derive a product ID or assume categories from the mockup. |
+| `meal-<approved-name>.webp`     | `src/assets/images/meals/`      | Daily meal cards where actual menu offerings need photography           | 800 × 600, 4:3              | Photograph the approved meal composition, centered for responsive card crops. Final filenames and count depend on the actual published menu.                              |
+| `offer-<approved-name>.webp`    | `src/assets/images/offers/`     | Published weekly, combo or Special Day offerings that lack usable media | 1200 × 800, 3:2             | One asset per owner-approved offering; keep key food subjects away from edges. Do not map files to invented database IDs or names.                                        |
 
 Catalog images must ultimately use backend-managed media references and a documented public delivery contract. Current public image metadata does not provide a usable customer image URL; local files must not be guessed against catalog records. No empty category, meal or offer folders were added. The `placeholders` directory remains unnecessary because current reusable fallback presentation is CSS-based.
 
@@ -440,3 +440,78 @@ After successful remote workflow runs, the owner should verify `Backend Quality 
 GitHub Actions #60 and Customer Frontend CI #1 showed the required gate jobs could not load the root quality-gate script: those jobs had fresh runners without a checkout and ran runner-default Node 24.24.0. Both gates now perform their own credential-free repository checkout, set Node from root `.nvmrc` (22.23.3), use their project working directory and invoke the shared script via `../.github/scripts/quality-gate.mjs`. The detector jobs also use project Node for the built-in helper tests. Gate inputs remain mapped to detector outputs and the verification job result; missing/invalid values fail.
 
 The CI #60 checkout failure is not resolved in this batch. `submit()` checks durable submission by customer/key and then order by customer/confirmation before separately requiring the confirmation to remain `issued`. A concurrent commit between those reads could leave the first lookups empty and make the confirmation lookup reject a matching replay. The reported test location is its post-settlement replay call, however, which should find a committed submission; the report does not expose the two initial attempt outcomes or persisted rows. The local guarded replica-set port and Docker are unavailable. Therefore the race is plausible from source but is not established as the cause of this specific failure. No checkout source or test assertions were changed. A narrow candidate for owner review, if reproduced, is to repeat same-customer/key/fingerprint durable submission recovery when the issued-confirmation lookup misses, while retaining the existing invalid-confirmation rejection when no matching record exists. The duplicate online purchase scenario and related persisted idempotency cases still require guarded GitHub CI verification.
+
+## 21. Step 33.3.E homepage category discovery
+
+The section uses the existing shared RTK Query `getApiV1CatalogCategories` operation (`GET /api/v1/catalog/categories`) and preserves the server array order. The public service returns an unpaginated array containing `id`, immutable `slug`, `name`, `parentId`, `description`, `image`, `presentationStyle`, `featured`, `promotionalLabel`, and `displayOrder`. It includes active, non-archived customer-visible categories referenced by visible products, and orders them by featured descending, display order ascending, then ID ascending. The homepage renders every returned category and passes its server-provided slug to the existing product-list `category` filter; it does not create another API slice, sort categories locally, or add a new route. Existing loading, retryable error, and empty states remain.
+
+Category cards now use a 4:3 image region with subtle rounded corners, lazy image loading, modest hover/focus zoom, lightweight labels and global visible focus styling. The grid is two columns on mobile, three at small widths, four at medium widths, and six from `xl`; there is no client-side category count cap. Skeletons follow those grid breakpoints. Buttons preserve the existing selection behavior and do not claim that an unsupported category route exists.
+
+The backend `PublicCategory.image` currently contains metadata only: `assetId`, optional `altText`, `width`, `height`, and `format`. There is no public image URL or media-resolution operation; the current safe media utility requires a same-origin `image.url`. At Step 33.3.E.2, owner-provided photos were prepared but left unmapped because identities were not verified. In Step 33.3.E.3, the owner explicitly approved the ten temporary slug mappings below; no database records were read or changed. The accessible per-category leaf fallback remains for unknown slugs, missing files, and media failures. Permanent administrator-managed image storage and retrieval will follow admin dashboard development; Cloudinary and AWS S3 remain undecided options.
+
+Verification for this batch passed: **34 tests across 8 files**, dependency-tree validation, ESLint, Prettier, production build with a non-live API URL, `npm audit --audit-level=high` (zero vulnerabilities), and `git diff --check`. Coverage includes the eight-category response, response ordering, honest missing-media fallback, empty state, existing category selection/product filtering and category API errors. Browser tooling was unavailable; no visual checks at 360, 390, 768, 1024 or 1440px are claimed. The completed hero and its animations were not modified.
+
+## 22. Step 33.3.E.2 local category photography preparation
+
+Ten owner-supplied PNGs were verified as intact RGBA images with alpha transparency and visually matched their intended food themes. Originals are preserved at `docs/design/customer/source-assets/categories/` and are excluded from the frontend source/build. `category-kids-zone..png` has an extra period in its original name; its derivative uses the expected `category-kids-zone.webp` name. Four 1448 × 1086 sources were downscaled directly; six 1536 × 1024 sources were center-cropped to 4:3 (about 5.6% off each horizontal edge) and resized. All derivatives are WebP, 800 × 600, quality 84; file sizes exceed the preferred 50–100 KB target because the transparent photographic detail was retained at this quality. No source photographs were overwritten or materially retouched.
+
+| Owner-supplied source PNG           | Source bytes | Prepared WebP                        | WebP bytes |
+| ----------------------------------- | -----------: | ------------------------------------ | ---------: |
+| `category-batters.png`              |    1,774,526 | `category-batters.webp`              |    106,514 |
+| `category-breakfast.png`            |    2,666,063 | `category-breakfast.webp`            |    133,418 |
+| `category-cut-fruits.png`           |    2,094,489 | `category-cut-fruits.webp`           |    127,300 |
+| `category-cut-vegetables.png`       |    2,597,779 | `category-cut-vegetables.webp`       |    147,370 |
+| `category-dinner.png`               |    2,489,114 | `category-dinner.webp`               |    122,296 |
+| `category-kids-zone..png`           |    2,293,369 | `category-kids-zone.webp`            |    109,648 |
+| `category-lunch.png`                |    2,637,795 | `category-lunch.webp`                |    130,296 |
+| `category-prepared-ingredients.png` |    2,204,459 | `category-prepared-ingredients.webp` |    135,708 |
+| `category-ready-to-cook.png`        |    2,672,253 | `category-ready-to-cook.webp`        |    133,610 |
+| `category-salads.png`               |    2,736,641 | `category-salads.webp`               |    161,076 |
+
+Total prepared WebP payload is **1,307,236 bytes** (about 1.31 MB). At Step 33.3.E.2 no category-to-image associations were added because repository fixtures could not establish the live category list. The owner subsequently approved the exact temporary associations recorded in Step 33.3.E.3; the approved convention should be used when creating corresponding categories in the future admin dashboard. The owner has approved local assets during frontend development and deferred permanent storage/retrieval until after admin dashboard development; the eventual Cloudinary or AWS S3 provider remains unselected.
+
+Source PNG integrity and optimized WebP integrity, format, 800 × 600 dimensions and alpha were checked. Visual contact-sheet review confirmed the intended subjects. Full frontend verification for preparation passed: **34 tests across 8 files**, `npm ls --depth=0`, ESLint, Prettier, production build, high-severity audit with zero vulnerabilities and Git whitespace check. Browser tooling was unavailable; no viewport rendering is claimed. Step 33.3.E.3 adds the approved mapping and updates verification results below.
+
+## 23. Step 33.3.E.3 approved category image mapping
+
+`src/utils/categoryImages.js` centrally imports the ten optimized local WebPs and maps only these exact owner-approved slugs with a `Map`: `cut-vegetables`, `cut-fruits`, `prepared-ingredients`, `batters`, `salads`, `ready-to-cook`, `breakfast`, `lunch`, `dinner`, and `kids-zone`. Lookup rejects non-string and unknown values; `Map.get` cannot match inherited object properties. Category identity, labels, visibility, featured values, order, count and navigation still come from the public API. No category records or aliases were created.
+
+`SafeFoodImage` now uses a valid same-origin backend image URL first when present, then the approved local image, then the accessible fallback. The current category contract exposes no URL, so local images are used for the ten mapped slugs. Unknown categories use the existing fallback. Failed backend media falls through to local media; a failed local image uses the fallback. Category photos are decorative within their text-labelled buttons (`alt=""`), lazy-loaded, shown against the existing muted-sage 4:3 image surface, and use the existing hover/focus zoom and reduced-motion behavior. The source PNGs remain outside the frontend source tree under `docs/design/customer/source-assets/categories/`; only explicitly imported optimized WebPs are emitted by the production build.
+
+The exact associations are:
+
+| API slug               | Local asset                          |
+| ---------------------- | ------------------------------------ |
+| `cut-vegetables`       | `category-cut-vegetables.webp`       |
+| `cut-fruits`           | `category-cut-fruits.webp`           |
+| `prepared-ingredients` | `category-prepared-ingredients.webp` |
+| `batters`              | `category-batters.webp`              |
+| `salads`               | `category-salads.webp`               |
+| `ready-to-cook`        | `category-ready-to-cook.webp`        |
+| `breakfast`            | `category-breakfast.webp`            |
+| `lunch`                | `category-lunch.webp`                |
+| `dinner`               | `category-dinner.webp`               |
+| `kids-zone`            | `category-kids-zone.webp`            |
+
+The permanent public media reference and upload flow remain deferred until after admin dashboard development. Cloudinary and AWS S3 remain options only; neither is selected. Final verification passed: **59 tests across 9 files**, dependency-tree validation, ESLint, Prettier, production build, `npm audit --audit-level=high` with zero vulnerabilities, and `git diff --check`. Vite emitted all ten optimized WebPs as hashed assets and emitted none of the archived original PNGs. Browser tooling was unavailable; no viewport/browser rendering is claimed. The exact category-to-image mapping is owner-approved and does not imply the corresponding live records were inspected.
+
+## 24. Step 33.3.E.4 API integration diagnosis
+
+Read-only source tracing confirms the runtime routes:
+
+| Operation                          | Registered method and path              | Access                                                                 |
+| ---------------------------------- | --------------------------------------- | ---------------------------------------------------------------------- |
+| Health                             | `GET /api/v1/health`                    | Public                                                                 |
+| Readiness                          | `GET /api/v1/ready`                     | Public, readiness conditions apply                                     |
+| Customer CSRF bootstrap            | `GET /api/v1/auth/csrf?context=session` | Customer auth route must be mounted; exact allowlisted Origin required |
+| Customer session/profile bootstrap | `GET /api/v1/users/me`                  | Customer session; mounted only when auth is enabled                    |
+| Public categories                  | `GET /api/v1/catalog/categories`        | Public                                                                 |
+| Public products                    | `GET /api/v1/catalog/products`          | Public                                                                 |
+
+`src/app.js` mounts public catalog routes independently of authentication. It mounts `/api/v1/auth` and `/api/v1/users/me` routes only when both `configuration.AUTH_ENABLED` and `configuration.auth.enabled` are true. `auth.routes.js` registers `GET /csrf`, and its strict query contract accepts exactly `preauth` or `session`; the reported session context and complete path match source, OpenAPI and the integration guide. Therefore the reported `ROUTE_NOT_FOUND` is not evidence of a wrong frontend endpoint or context. It indicates the route is absent in the process answering on port 5000, consistent with auth disabled or a different/stale backend process. The process configuration was not inspected and the local service was not contacted.
+
+The session bootstrap query catches a failed CSRF request, clears in-memory CSRF/session state and returns unauthenticated data. `SessionBootstrap` renders its children immediately. The shared RTK Query base query does not bootstrap CSRF for safe GET requests. Category and product reads therefore proceed independently, without auth or CSRF requirements. Envelope unwrapping returns `data` as the category array; `CategorySection` reads that array, `CategoryCard` maps the exact approved returned slug, and `SafeFoodImage` falls back on unknown slugs or image failures. No response parser, mapping or Vite asset defect was found in source. A category not returned by the running backend cannot display a mapped photo, and current runtime category data was not fetched.
+
+A synthetic integration regression now verifies the exact CSRF path/context and that a CSRF 404 does not prevent `GET /api/v1/catalog/categories`. Existing category integration tests verify response parsing, exact local photo rendering, slug-based product filtering, unknown-slug fallback, empty/error states, and arbitrary category counts. No backend or runtime category data was modified. Local owner verification can use `curl.exe -i -H "Origin: http://localhost:5173" "http://localhost:5000/api/v1/catalog/categories"`; verify the returned `data[*].slug` values match the approved map. If customer auth is intended to be enabled, inspect the backend process's effective flags privately and query `curl.exe -i -H "Origin: http://localhost:5173" "http://localhost:5000/api/v1/auth/csrf?context=session"`. Do not expose environment values. The production provider and checkout idempotency items remain unchanged.
+
+Verification for this diagnosis passed: **60 tests across 9 files**, dependency-tree validation, ESLint, Prettier, production build, high-severity audit (zero vulnerabilities), and Git whitespace checks. No browser tool or live backend request was used.

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { baseQueryWithSession, baseApi } from '../../../src/redux/api/baseApi.js';
+import { catalogApi } from '../../../src/redux/api/catalogApi.js';
 import { store } from '../../../src/redux/store/store.js';
 import { sessionAuthenticated } from '../../../src/redux/slices/sessionSlice.js';
 import { clearCsrfToken, setCsrfToken } from '../../../src/redux/api/session.js';
@@ -148,6 +149,46 @@ describe('customer API infrastructure', () => {
       '/api/v1/auth/csrf',
       '/api/v1/users/me',
     ]);
+  });
+
+  it('keeps public category discovery independent when session CSRF bootstrap returns 404', async () => {
+    const categories = [{ id: 'category-1', slug: 'cut-vegetables', name: 'Fresh-cut Vegetables' }];
+    const requests = [];
+    store.dispatch(baseApi.util.resetApiState());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request) => {
+        const url = new URL(request.url);
+        requests.push({ method: request.method, url });
+        if (url.pathname.endsWith('/auth/csrf')) {
+          return response(404, {
+            success: false,
+            code: 'ROUTE_NOT_FOUND',
+            message: 'Route not found',
+          });
+        }
+        if (url.pathname.endsWith('/catalog/categories')) {
+          return response(200, envelope(categories));
+        }
+        return response(404, { success: false, code: 'ROUTE_NOT_FOUND' });
+      }),
+    );
+
+    const [sessionResult, categoryResult] = await Promise.all([
+      store.dispatch(baseApi.endpoints.initializeSession.initiate()),
+      store.dispatch(catalogApi.endpoints.getPublicCategories.initiate()),
+    ]);
+
+    expect(sessionResult.data).toBeNull();
+    expect(categoryResult.data).toEqual(categories);
+    expect(requests.map(({ method, url }) => [method, `${url.pathname}${url.search}`])).toEqual(
+      expect.arrayContaining([
+        ['GET', '/api/v1/auth/csrf?context=session'],
+        ['GET', '/api/v1/catalog/categories'],
+      ]),
+    );
+    expect(requests.every(({ method }) => method === 'GET')).toBe(true);
+    expect(requests.some(({ url }) => url.pathname === '/api/v1/users/me')).toBe(false);
   });
 
   it('clears customer session and RTK Query cache when logout finishes', async () => {
