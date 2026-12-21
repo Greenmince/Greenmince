@@ -4,6 +4,7 @@ import AuditLog from '../../../src/models/AuditLog.js';
 import Cart from '../../../src/models/Cart.js';
 import User from '../../../src/models/User.js';
 import CheckoutConfirmation from '../../../src/models/CheckoutConfirmation.js';
+import { CancellationConfirmation } from '../../../src/models/Cancellation.js';
 import PaymentPolicy from '../../../src/models/PaymentPolicy.js';
 import PurchaseSubmission from '../../../src/models/PurchaseSubmission.js';
 import Order from '../../../src/models/Order.js';
@@ -98,14 +99,23 @@ suite('persisted checkout transaction foundation', () => {
 
   it('creates database-enforced confirmation, submission and recovery indexes', async () => {
     await Promise.all(
-      [Cart, CheckoutConfirmation, PurchaseSubmission, Order].map(async (model) => {
-        await model.createCollection();
-        await model.createIndexes();
-      }),
+      [Cart, CheckoutConfirmation, CancellationConfirmation, PurchaseSubmission, Order].map(
+        async (model) => {
+          await model.createCollection();
+          await model.createIndexes();
+        },
+      ),
     );
-    const [cartIndexes, confirmationIndexes, submissionIndexes, orderIndexes] = await Promise.all([
+    const [
+      cartIndexes,
+      confirmationIndexes,
+      cancellationConfirmationIndexes,
+      submissionIndexes,
+      orderIndexes,
+    ] = await Promise.all([
       Cart.collection.indexes(),
       CheckoutConfirmation.collection.indexes(),
+      CancellationConfirmation.collection.indexes(),
       PurchaseSubmission.collection.indexes(),
       Order.collection.indexes(),
     ]);
@@ -117,6 +127,14 @@ suite('persisted checkout transaction foundation', () => {
       true,
     );
     expect(confirmationIndexes.find((index) => index.name === 'tokenDigest_1')?.unique).toBe(true);
+    expect(
+      confirmationIndexes.find((index) => index.name === 'checkout_confirmation_expiry_ttl'),
+    ).toMatchObject({ expireAfterSeconds: 0 });
+    expect(
+      cancellationConfirmationIndexes.find(
+        (index) => index.name === 'cancellation_confirmation_expiry_ttl',
+      ),
+    ).toMatchObject({ expireAfterSeconds: 0 });
     expect(
       submissionIndexes.find((index) => index.name === 'purchase_submission_customer_key_unique')
         ?.unique,

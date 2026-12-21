@@ -83,6 +83,7 @@ import {
   clearTestDatabase,
   connectTestDatabase,
   disconnectTestDatabase,
+  validateTestDatabaseTopology,
 } from '../../fixtures/auth/testDatabase.js';
 
 assertRequiredAuthDatabase();
@@ -126,6 +127,49 @@ const testModels = [
   CapacityAllocation,
   CapacityAllocationEvent,
 ];
+const syntheticClockTtlIndexes = [
+  { model: Cart, name: 'cart_inactivity_ttl' },
+  { model: CheckoutConfirmation, name: 'checkout_confirmation_expiry_ttl' },
+  { model: CancellationConfirmation, name: 'cancellation_confirmation_expiry_ttl' },
+];
+const removedSyntheticClockTtlIndexes = [];
+
+async function assertGuardedTtlIndexManagement() {
+  if (mongoose.connection.readyState !== 1 || mongoose.connection.name !== 'greenmince_auth_test')
+    throw new Error('Synthetic-clock TTL index management requires the guarded test database.');
+  const topology = await mongoose.connection.db.admin().command({ hello: 1 });
+  validateTestDatabaseTopology(topology);
+}
+
+async function suspendSyntheticClockTtlIndexes() {
+  await assertGuardedTtlIndexManagement();
+  for (const { model, name } of syntheticClockTtlIndexes) {
+    const index = (await model.collection.indexes()).find((row) => row.name === name);
+    if (!index || index.expireAfterSeconds !== 0)
+      throw new Error(`Expected guarded TTL index ${name} was not initialized.`);
+    await model.collection.dropIndex(name);
+    removedSyntheticClockTtlIndexes.push({
+      model,
+      key: index.key,
+      options: {
+        name,
+        expireAfterSeconds: index.expireAfterSeconds,
+        ...(index.partialFilterExpression
+          ? { partialFilterExpression: index.partialFilterExpression }
+          : {}),
+      },
+    });
+  }
+}
+
+async function restoreSyntheticClockTtlIndexes() {
+  if (removedSyntheticClockTtlIndexes.length === 0) return;
+  await assertGuardedTtlIndexManagement();
+  for (const { model, key, options } of removedSyntheticClockTtlIndexes)
+    await model.collection.createIndex(key, options);
+  removedSyntheticClockTtlIndexes.length = 0;
+}
+
 const adminScheduling = createSchedulingAdminService();
 const serviceRequest = (userId) => ({
   id: 'cart-real-business-integration',
@@ -566,6 +610,7 @@ suite('real persisted cart business integration', () => {
     await connectTestDatabase(undefined, { monitorCommands: true });
     await clearTestDatabase();
     await Promise.all(testModels.map((model) => model.init()));
+    await suspendSyntheticClockTtlIndexes();
   });
 
   beforeEach(async () => {
@@ -846,8 +891,15 @@ suite('real persisted cart business integration', () => {
 
   afterAll(async () => {
     const cleanupStartedAt = performance.now();
-    if (mongoose.connection.readyState === 1) await clearTestDatabase();
-    await disconnectTestDatabase();
+    try {
+      if (mongoose.connection.readyState === 1) await clearTestDatabase();
+    } finally {
+      try {
+        await restoreSyntheticClockTtlIndexes();
+      } finally {
+        await disconnectTestDatabase();
+      }
+    }
     if (cancellationTimingContext)
       console.info(
         '[cancellation-four-date-cleanup]',
