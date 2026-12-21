@@ -265,6 +265,16 @@ describe('backend-integrated customer homepage', () => {
         ([request]) => new URL(request.url).searchParams.get('page') === '2',
       ),
     ).toBe(true);
+    await user.type(screen.getByRole('searchbox', { name: 'Search products' }), 'beans');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([request]) => {
+          const url = new URL(request.url);
+          return url.searchParams.get('search') === 'beans' && url.searchParams.get('page') === '1';
+        }),
+      ).toBe(true);
+    });
     expect(screen.queryByRole('button', { name: /add to cart/i })).not.toBeInTheDocument();
   });
 
@@ -312,10 +322,21 @@ describe('backend-integrated customer homepage', () => {
                 name: 'Kitchen combo',
                 description: 'Published combination',
                 pricePaise: 5200,
-                image: null,
               },
               deliveryDate: '2030-01-04',
-              eligibleSlots: [],
+              components: [
+                {
+                  product: { id: 'rice', name: 'Rice' },
+                  variant: { id: 'rice-1', name: 'One pack' },
+                  quantity: 2,
+                },
+                {
+                  product: { id: 'dal', name: 'Lentils' },
+                  variant: { id: 'dal-1', name: 'One pack' },
+                  quantity: 1,
+                },
+              ],
+              eligibleSlots: ['noon'],
               eligible: false,
             },
           ],
@@ -328,9 +349,18 @@ describe('backend-integrated customer homepage', () => {
               name: 'Seasonal day',
               description: 'Published seasonal offering',
               banner: null,
-              eligibleDeliveryDate: null,
+              deliveryDates: ['2030-01-04', '2030-01-05'],
+              eligibleDeliveryDate: '2030-01-04',
+              orderable: true,
             },
-            orderable: false,
+            offerings: [
+              {
+                product: { id: 'fruit', name: 'Seasonal fruit box' },
+                variant: { id: 'fruit-1', name: 'Small box' },
+                eligible: true,
+                orderable: true,
+              },
+            ],
           },
         ]),
       }),
@@ -343,8 +373,37 @@ describe('backend-integrated customer homepage', () => {
     expect(await screen.findByRole('heading', { name: 'Kitchen combo' })).toBeInTheDocument();
     expect(screen.getByText('₹52')).toBeInTheDocument();
     expect(screen.getByText('Not currently eligible')).toBeInTheDocument();
+    expect(
+      screen.getByText((content, element) => element.tagName === 'LI' && content.includes('Rice')),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Eligible delivery slots: noon')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Seasonal day' })).toBeInTheDocument();
-    expect(screen.getByText('No eligible selection currently returned')).toBeInTheDocument();
+    expect(screen.getByText('Eligible for returned date')).toBeInTheDocument();
+    expect(screen.getByText('Seasonal fruit box — Small box · eligible')).toBeInTheDocument();
+    expect(screen.getByText('4 Jan 2030')).toBeInTheDocument();
+  });
+
+  it('keeps combo and Special Days failures separate from their genuine empty states', async () => {
+    vi.stubGlobal(
+      'fetch',
+      successfulRoutes({
+        '/combo-offers/': jsonResponse(
+          { success: false, code: 'COMBO_TEMPORARY', message: 'Combo availability unavailable' },
+          503,
+        ),
+        '/special-days/': jsonResponse(
+          { success: false, code: 'EVENT_TEMPORARY', message: 'Special Days unavailable' },
+          503,
+        ),
+      }),
+    );
+    renderHomepage(createTestStore());
+
+    expect(await screen.findByText('Combo offers could not load')).toBeInTheDocument();
+    expect(screen.getByText('Special Days could not load')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(2);
+    expect(screen.queryByText('No combo offers are listed right now')).not.toBeInTheDocument();
+    expect(screen.queryByText('No Special Days are listed right now')).not.toBeInTheDocument();
   });
 
   it('renders returned meal offerings with schedule date and server eligibility only', async () => {
@@ -359,13 +418,14 @@ describe('backend-integrated customer homepage', () => {
       'fetch',
       successfulRoutes({
         '/scheduling/menu': envelope({
-          deliveryDate: '2030-01-04',
+          deliveryDate: '2030-01-06',
           timeZone: 'Asia/Kolkata',
           mealPeriods: {
             breakfast: {
               visible: true,
               eligible: true,
-              deliveryDate: '2030-01-04',
+              deliveryDate: '2030-01-06',
+              weekendExceptionEnabled: true,
               offerings: [
                 {
                   product: mealProduct,
@@ -394,7 +454,7 @@ describe('backend-integrated customer homepage', () => {
 
     const mealHeading = await screen.findByRole('heading', { name: 'Vegetable breakfast bowl' });
     expect(mealHeading).toBeInTheDocument();
-    expect(within(mealHeading.closest('article')).getByText(/4 Jan 2030/)).toBeInTheDocument();
+    expect(within(mealHeading.closest('article')).getByText(/6 Jan 2030/)).toBeInTheDocument();
     expect(screen.getByText('Eligible')).toBeInTheDocument();
     expect(screen.getByText(/Lunch: Lunch is not published/)).toBeInTheDocument();
     expect(screen.queryByText(/invented/i)).not.toBeInTheDocument();

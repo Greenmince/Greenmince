@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import greenminceLogo from '../../assets/brand/greenmince-logo.png';
+import greenminceLogo from '../../assets/brand/greenmince-logo-optimized.webp';
 
 export default function SiteFooter() {
   return (

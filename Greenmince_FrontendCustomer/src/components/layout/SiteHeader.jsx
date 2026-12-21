@@ -12,7 +12,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useSelector } from 'react-redux';
-import greenminceLogo from '../../assets/brand/greenmince-logo.png';
+import greenminceLogo from '../../assets/brand/greenmince-logo-optimized.webp';
 
 const discoveryLinks = [
   ['Shop', '/#shop-categories', Store],

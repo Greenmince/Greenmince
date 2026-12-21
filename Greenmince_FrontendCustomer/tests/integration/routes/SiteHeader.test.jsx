@@ -28,6 +28,10 @@ describe('responsive customer header navigation', () => {
     const user = userEvent.setup();
     renderHeader();
 
+    expect(screen.getByRole('img', { name: 'Greenmince' }).getAttribute('src')).toMatch(
+      /greenmince-logo-optimized\.webp$/,
+    );
+
     const trigger = screen.getByRole('button', { name: 'Open navigation menu' });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger).toHaveClass('menu-toggle');
