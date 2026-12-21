@@ -31,4 +31,29 @@ describe('cart business integration date fixtures', () => {
       sunday: '2027-01-03',
     });
   });
+
+  it('keeps weekly booking dates deterministic across month and year boundaries', () => {
+    const monthEnd = getNextWeeklyBusinessFixture(new Date('2026-01-30T06:00:00.000Z'));
+    expect(monthEnd.bookingSunday).toBe('2026-02-01');
+    expect(monthEnd.deliveryDates).toEqual([
+      '2026-02-02',
+      '2026-02-03',
+      '2026-02-04',
+      '2026-02-05',
+      '2026-02-06',
+    ]);
+
+    const yearEnd = getNextWeeklyBusinessFixture(new Date('2026-12-26T18:45:00.000Z'));
+    expect(getBusinessDateTime(new Date('2026-12-26T18:45:00.000Z')).businessDate).toBe(
+      '2026-12-27',
+    );
+    expect(yearEnd.bookingSunday).toBe('2026-12-27');
+    expect(yearEnd.deliveryDates).toEqual([
+      '2026-12-28',
+      '2026-12-29',
+      '2026-12-30',
+      '2026-12-31',
+      '2027-01-01',
+    ]);
+  });
 });

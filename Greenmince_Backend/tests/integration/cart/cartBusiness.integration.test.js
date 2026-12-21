@@ -71,6 +71,7 @@ import {
   addBusinessDays,
   businessDateTimeToUtc,
   getNextBusinessDate,
+  getWeeklyPackageWeek,
 } from '../../../src/utils/scheduling/businessTime.js';
 import {
   getNextWeekendBusinessDates,
@@ -333,12 +334,17 @@ suite('real persisted cart business integration', () => {
 
   function waitForMongoWrite() {
     const client = mongoose.connection.getClient();
-    return new Promise((resolve, reject) => {
+    let cleanup;
+    const promise = new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
-        client.off('commandStarted', onCommand);
+        cleanup();
         reject(new Error('Timed out waiting for a transactional MongoDB write.'));
       }, 15_000);
       timeout.unref?.();
+      cleanup = () => {
+        clearTimeout(timeout);
+        client.off('commandStarted', onCommand);
+      };
       const onCommand = (event) => {
         if (event.databaseName !== 'greenmince_auth_test') return;
         if (
@@ -346,12 +352,13 @@ suite('real persisted cart business integration', () => {
         )
           return;
         if (!event.command.lsid) return;
-        clearTimeout(timeout);
-        client.off('commandStarted', onCommand);
+        cleanup();
         resolve(event);
       };
       client.on('commandStarted', onCommand);
     });
+    promise.cancel = () => cleanup?.();
+    return promise;
   }
 
   async function persistSyntheticProviderEvidence(rows) {
@@ -377,6 +384,7 @@ suite('real persisted cart business integration', () => {
     const client = request.agent(app).set('Cookie', `gm_customer_access=${principal.token}`);
     const dailyProduct = extraType === 'morning' ? breakfastProduct : products[0];
     const dailySlot = extraType === 'morning' ? 'morning' : 'noon';
+    const dailyDeliveryDate = getNextBusinessDate(clock);
     const mutate = (method, path, etag) =>
       client[method](path)
         .set('Origin', origin)
@@ -389,7 +397,7 @@ suite('real persisted cart business integration', () => {
       const availability = await publicScheduling.getAvailability({
         productId: String(dailyProduct.product._id),
         variantId: dailyProduct.variantId,
-        deliveryDate: '2026-12-21',
+        deliveryDate: dailyDeliveryDate,
         slot: dailySlot,
       });
       const added = await mutate('post', '/api/v1/users/me/cart/daily', empty.headers.etag).send({
@@ -409,8 +417,9 @@ suite('real persisted cart business integration', () => {
     ) {
       const packageForWeek = extraType === 'breakfast-weekly' ? breakfastPackage : weeklyPackage;
       const selectionProduct = extraType === 'breakfast-weekly' ? breakfastProduct : products[0];
-      const selections = Array.from({ length: 5 }, (_, index) => ({
-        deliveryDate: `2026-12-${String(21 + index).padStart(2, '0')}`,
+      const week = getWeeklyPackageWeek(clock, packageForWeek.mealPeriod);
+      const selections = week.deliveryDates.map((deliveryDate) => ({
+        deliveryDate,
         productId: String(selectionProduct.product._id),
         variantId: selectionProduct.variantId,
       }));
@@ -418,10 +427,10 @@ suite('real persisted cart business integration', () => {
         .post('/api/v1/users/me/cart/weekly/review')
         .set('Origin', origin)
         .set('X-CSRF-Token', principal.csrf)
-        .send({ packageId: packageForWeek.id, bookingSunday: '2026-12-20', selections });
+        .send({ packageId: packageForWeek.id, bookingSunday: week.bookingSunday, selections });
       const weekly = await mutate('post', '/api/v1/users/me/cart/weekly', selectedCartEtag).send({
         packageId: packageForWeek.id,
-        bookingSunday: '2026-12-20',
+        bookingSunday: week.bookingSunday,
         selections: weeklyReview.body.data.reviewedSelections,
         packageRevision: weeklyReview.body.data.commercialRevision,
         quantity,
@@ -6263,7 +6272,10 @@ suite('real persisted cart business integration', () => {
         randomUUID().replaceAll('-', ''),
         confirmation,
       );
-      await acquired;
+      const submissionObserved = submissionPromise.then(
+        (value) => ({ status: 'fulfilled', value }),
+        (reason) => ({ status: 'rejected', reason }),
+      );
 
       const performMutation = async () => {
         if (mutationName === 'product price/material writer') {
@@ -6509,21 +6521,44 @@ suite('real persisted cart business integration', () => {
         });
       };
 
-      const writeStarted = waitForMongoWrite();
-      const mutationPromise = performMutation();
+      let writeStarted;
+      let mutationPromise;
       let submissionResult;
       let mutationResult;
       try {
-        let command;
-        try {
-          command = await writeStarted;
-        } catch (error) {
+        const checkoutGate = await Promise.race([
+          acquired.then(() => ({ type: 'acquired' })),
+          submissionObserved.then((result) => ({ type: 'submission', result })),
+        ]);
+        if (checkoutGate.type !== 'acquired') {
+          const detail =
+            checkoutGate.result.status === 'rejected'
+              ? checkoutGate.result.reason?.message
+              : 'checkout settled successfully before acquiring authorities';
+          throw new Error(`Checkout did not reach the writer barrier: ${detail}`);
+        }
+
+        writeStarted = waitForMongoWrite();
+        mutationPromise = performMutation();
+        const mutationObserved = mutationPromise.then(
+          (value) => ({ status: 'fulfilled', value }),
+          (reason) => ({ status: 'rejected', reason }),
+        );
+        const writerGate = await Promise.race([
+          writeStarted.then((command) => ({ type: 'write', command })),
+          mutationObserved.then((result) => ({ type: 'mutation', result })),
+        ]);
+        if (writerGate.type !== 'write') {
           releaseTransaction();
-          const response = await mutationPromise;
+          const outcome = writerGate.result;
+          const response = outcome.status === 'fulfilled' ? outcome.value : null;
           throw new Error(
-            `${error.message} Mutation returned ${response.status}: ${JSON.stringify(response.body)}`,
+            outcome.status === 'rejected'
+              ? `Writer mutation rejected before its transaction reached MongoDB: ${outcome.reason?.message}`
+              : `Writer mutation completed before a transactional MongoDB write (HTTP ${response.status}: ${JSON.stringify(response.body)})`,
           );
         }
+        const command = writerGate.command;
         expect(command.command.lsid).toBeDefined();
         releaseTransaction();
         [submissionResult, mutationResult] = await Promise.allSettled([
@@ -6532,7 +6567,11 @@ suite('real persisted cart business integration', () => {
         ]);
       } finally {
         releaseTransaction();
+        writeStarted?.cancel();
         afterPurchaseAuthoritiesAcquiredHook = async () => {};
+        [submissionResult, mutationResult] = await Promise.allSettled(
+          [submissionPromise, mutationPromise].filter(Boolean),
+        ).then((results) => [results[0], results[1] ?? mutationResult]);
       }
       expect(mutationResult.status).toBe('fulfilled');
       expect(mutationResult.value.status).toBe(
