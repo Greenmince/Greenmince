@@ -68,9 +68,14 @@ import {
   getProductCommercialSnapshots,
 } from '../../../src/utils/catalog/commercialSnapshot.js';
 import {
+  addBusinessDays,
   businessDateTimeToUtc,
   getNextBusinessDate,
 } from '../../../src/utils/scheduling/businessTime.js';
+import {
+  getNextWeekendBusinessDates,
+  getNextWeeklyBusinessFixture,
+} from '../../fixtures/scheduling/cartBusinessDateFixtures.js';
 import { createEnabledAuthConfiguration } from '../../fixtures/auth/enabledConfiguration.js';
 import {
   assertRequiredAuthDatabase,
@@ -302,6 +307,12 @@ suite('real persisted cart business integration', () => {
   let afterCancellationReadHook;
   let cancellationTimingContext;
   let beforeEachDurationMs = 0;
+
+  const setNextWeeklyBookingClock = () => {
+    const week = getNextWeeklyBusinessFixture();
+    clock = week.clock;
+    return week;
+  };
 
   const agent = () => request.agent(app).set('Cookie', `gm_customer_access=${customer.token}`);
   const adminCall = (method, path, version) => {
@@ -3973,6 +3984,7 @@ suite('real persisted cart business integration', () => {
   });
 
   it('reserves and finalizes a mixed weekly online purchase without repricing or double counting', async () => {
+    const purchaseWeek = setNextWeeklyBookingClock();
     await checkoutService.updatePaymentPolicy(
       { expectedVersion: 0, onlineEnabled: true },
       admin.user._id,
@@ -4015,7 +4027,7 @@ suite('real persisted cart business integration', () => {
     const dateMenu = await adminScheduling.createMenuDraft({
       input: {
         kind: 'date',
-        deliveryDate: '2026-12-21',
+        deliveryDate: purchaseWeek.deliveryDates[0],
         mealPeriod: 'lunch',
         offerings: products.map(({ product, variantId }, displayOrder) => ({
           productId: String(product._id),
@@ -4035,7 +4047,7 @@ suite('real persisted cart business integration', () => {
         const result = await publicScheduling.getAvailability({
           productId: String(product._id),
           variantId,
-          deliveryDate: '2026-12-21',
+          deliveryDate: purchaseWeek.deliveryDates[0],
           slot: 'noon',
         });
         return result.commercialRevision;
@@ -4061,7 +4073,7 @@ suite('real persisted cart business integration', () => {
       const availability = await publicScheduling.getAvailability({
         productId: String(products[productIndex].product._id),
         variantId: products[productIndex].variantId,
-        deliveryDate: '2026-12-21',
+        deliveryDate: purchaseWeek.deliveryDates[0],
         slot: 'noon',
       });
       const line = await unsafe(client, 'post', '/api/v1/users/me/cart/daily', cartEtag).send({
@@ -4074,8 +4086,8 @@ suite('real persisted cart business integration', () => {
       expect(line.status, JSON.stringify(line.body)).toBe(201);
       cartEtag = line.headers.etag;
     }
-    const selections = Array.from({ length: 5 }, (_, index) => ({
-      deliveryDate: `2026-12-${String(21 + index).padStart(2, '0')}`,
+    const selections = purchaseWeek.deliveryDates.map((deliveryDate) => ({
+      deliveryDate,
       productId: String(products[0].product._id),
       variantId: products[0].variantId,
     }));
@@ -4083,11 +4095,11 @@ suite('real persisted cart business integration', () => {
       .post('/api/v1/users/me/cart/weekly/review')
       .set('Origin', origin)
       .set('X-CSRF-Token', customer.csrf)
-      .send({ packageId: weeklyPackage.id, bookingSunday: '2026-12-20', selections });
+      .send({ packageId: weeklyPackage.id, bookingSunday: purchaseWeek.bookingSunday, selections });
     expect(weeklyReview.status).toBe(200);
     const weekly = await unsafe(client, 'post', '/api/v1/users/me/cart/weekly', cartEtag).send({
       packageId: weeklyPackage.id,
-      bookingSunday: '2026-12-20',
+      bookingSunday: purchaseWeek.bookingSunday,
       selections: weeklyReview.body.data.reviewedSelections,
       packageRevision: weeklyReview.body.data.commercialRevision,
       quantity: 1,
@@ -6161,6 +6173,8 @@ suite('real persisted cart business integration', () => {
   ])(
     'serializes checkout with the actual %s transaction',
     async (mutationName) => {
+      const publicationWeek =
+        mutationName === 'menu publication writer' ? setNextWeeklyBookingClock() : null;
       await checkoutService.updatePaymentPolicy(
         { expectedVersion: 0, onlineEnabled: true },
         admin.user._id,
@@ -6184,7 +6198,7 @@ suite('real persisted cart business integration', () => {
           ? await adminScheduling.createMenuDraft({
               input: {
                 kind: 'date',
-                deliveryDate: '2026-12-21',
+                deliveryDate: publicationWeek.deliveryDates[0],
                 mealPeriod: 'lunch',
                 offerings: [
                   {
@@ -9496,23 +9510,22 @@ suite('real persisted cart business integration', () => {
   }, 30_000);
 
   it.each([
-    ['ordinary Saturday', '2026-12-26', false, false],
-    ['authorized Saturday exception', '2026-12-26', true, false],
-    ['exception with a closed meal period', '2026-12-26', true, true],
-    ['Saturday exception applied to Sunday', '2026-12-27', true, false],
+    ['ordinary Saturday', 'saturday', false, false],
+    ['authorized Saturday exception', 'saturday', true, false],
+    ['exception with a closed meal period', 'saturday', true, true],
+    ['Saturday exception applied to Sunday', 'sunday', true, false],
   ])(
     'validates %s through authoritative checkout',
-    async (_caseName, deliveryDate, allowSaturday, closeMealPeriod) => {
+    async (_caseName, deliveryDay, allowSaturday, closeMealPeriod) => {
+      const weekendDates = getNextWeekendBusinessDates();
+      const deliveryDate = weekendDates[deliveryDay];
       await checkoutService.updatePaymentPolicy(
         { expectedVersion: 0, onlineEnabled: true },
         admin.user._id,
         randomUUID(),
       );
       const { client } = await readyDailyReview('online');
-      clock = businessDateTimeToUtc(
-        deliveryDate === '2026-12-26' ? '2026-12-25' : '2026-12-26',
-        '15:00:00',
-      );
+      clock = businessDateTimeToUtc(addBusinessDays(deliveryDate, -1), '15:00:00');
       const menu = await adminScheduling.createMenuDraft({
         input: {
           kind: 'date',
@@ -9537,7 +9550,7 @@ suite('real persisted cart business integration', () => {
         await adminScheduling.createRestriction({
           input: {
             scope: 'weekend_exception',
-            deliveryDate: '2026-12-26',
+            deliveryDate: weekendDates.saturday,
             mealPeriod: 'lunch',
             open: true,
           },
