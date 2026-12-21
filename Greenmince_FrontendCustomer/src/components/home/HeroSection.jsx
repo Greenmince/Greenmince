@@ -1,20 +1,27 @@
+import { useState } from 'react';
 import { ArrowDown, ArrowRight, Leaf } from 'lucide-react';
+import heroChilli from '../../assets/images/home/hero-floating-chilli.webp';
+import heroLeaf from '../../assets/images/home/hero-floating-leaf.webp';
+import heroLime from '../../assets/images/home/hero-floating-lime.webp';
+import heroFoodImage from '../../assets/images/home/hero-fresh-food-photo.webp';
 
 export default function HeroSection() {
+  const [imageFailed, setImageFailed] = useState(false);
+
   return (
     <section className="relative isolate overflow-hidden bg-page">
       <div className="mx-auto grid max-w-[90rem] items-center gap-7 px-4 py-8 sm:gap-9 sm:px-6 sm:py-10 lg:grid-cols-[0.92fr_1.08fr] lg:gap-12 lg:px-10 lg:py-12">
         <div className="relative z-10 max-w-2xl">
-          <p className="mb-4 text-xs font-bold uppercase tracking-[0.22em] text-forest">
-            Greenmince · Trivandrum
+          <p className="hero-reveal hero-reveal-eyebrow mb-4 text-xs font-bold uppercase tracking-[0.22em] text-forest">
+            Greenmince, Trivandrum
           </p>
-          <h1 className="font-display text-[2.65rem] leading-[1.08] tracking-[-0.035em] text-forest sm:text-6xl lg:text-7xl">
+          <h1 className="hero-reveal hero-reveal-heading font-display text-[2.65rem] leading-[1.08] tracking-[-0.035em] text-forest sm:text-6xl lg:text-7xl">
             Freshness for your everyday table.
           </h1>
-          <p className="mt-5 max-w-xl text-base leading-7 text-ink/75 sm:mt-6 sm:text-lg sm:leading-8">
+          <p className="hero-reveal hero-reveal-description mt-5 max-w-xl text-base leading-7 text-ink/75 sm:mt-6 sm:text-lg sm:leading-8">
             Explore fresh meals, produce and ready-to-cook foods available from Greenmince.
           </p>
-          <div className="mt-6 flex flex-wrap gap-3 sm:mt-8">
+          <div className="hero-reveal hero-reveal-actions mt-6 flex flex-wrap gap-3 sm:mt-8">
             <a className="button-primary" href="#shop-categories">
               Explore available food <ArrowRight aria-hidden="true" className="size-4" />
             </a>
@@ -22,42 +29,56 @@ export default function HeroSection() {
               See daily meals <ArrowDown aria-hidden="true" className="size-4" />
             </a>
           </div>
-          <p className="mt-4 max-w-lg text-xs leading-5 text-ink/60">
+          <p className="hero-reveal hero-reveal-note mt-4 max-w-lg text-xs leading-5 text-ink/60">
             Current delivery dates and availability are shown when available.
           </p>
         </div>
 
-        <div
-          className="hero-photo-placeholder relative aspect-[4/3] w-full overflow-hidden rounded-[18px] border border-line bg-sage sm:rounded-[22px] lg:aspect-[1.2/1]"
-          role="img"
-          aria-label="Food photography is not available yet"
-        >
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-[radial-gradient(ellipse_at_78%_18%,rgba(181,154,97,0.32),transparent_38%),radial-gradient(ellipse_at_20%_80%,rgba(36,75,50,0.18),transparent_44%)]"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute -right-12 -top-16 size-64 rounded-full border border-forest/15 sm:size-80"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute -bottom-24 left-[-4rem] size-72 rounded-full border border-gold/40 sm:size-96"
-          />
-          <div className="absolute inset-x-4 bottom-4 flex items-center justify-between gap-4 rounded-2xl border border-white/70 bg-surface/95 p-4 shadow-sm sm:inset-x-6 sm:bottom-6 sm:p-5">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.16em] text-forest">
-                Greenmince
-              </p>
-              <p className="mt-1.5 font-display text-xl leading-tight text-ink sm:text-2xl">
-                A considered everyday table
-              </p>
-              <p className="mt-2 text-xs text-ink/65">Food imagery is not available here yet.</p>
+        <div className="relative aspect-[4/3] w-full">
+          {imageFailed ? (
+            <div
+              className="hero-photo-reveal food-image-fallback absolute inset-0"
+              role="img"
+              aria-label="Greenmince fresh food image unavailable"
+            >
+              <Leaf aria-hidden="true" className="size-8 text-forest/55" strokeWidth={1.4} />
+              <span>Food image unavailable</span>
             </div>
-            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-forest sm:size-12">
-              <Leaf aria-hidden="true" className="size-5" strokeWidth={1.5} />
-            </span>
-          </div>
+          ) : (
+            <img
+              src={heroFoodImage}
+              alt="A basket filled with fresh vegetables"
+              width="1600"
+              height="1200"
+              fetchPriority="high"
+              loading="eager"
+              decoding="async"
+              onError={() => setImageFailed(true)}
+              className="hero-photo-reveal h-full w-full object-contain object-center"
+            />
+          )}
+          {!imageFailed && (
+            <>
+              <img
+                src={heroChilli}
+                alt=""
+                aria-hidden="true"
+                className="hero-floating-asset hero-floating-chilli"
+              />
+              <img
+                src={heroLeaf}
+                alt=""
+                aria-hidden="true"
+                className="hero-floating-asset hero-floating-leaf"
+              />
+              <img
+                src={heroLime}
+                alt=""
+                aria-hidden="true"
+                className="hero-floating-asset hero-floating-lime"
+              />
+            </>
+          )}
         </div>
       </div>
     </section>

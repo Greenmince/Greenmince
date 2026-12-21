@@ -1,6 +1,6 @@
 import { Provider } from 'react-redux';
 import { MemoryRouter, useLocation } from 'react-router';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import SiteHeader from '../../../src/components/layout/SiteHeader.jsx';
@@ -74,13 +74,44 @@ describe('responsive customer header navigation', () => {
   });
 });
 
-describe('hero media fallback', () => {
-  it('keeps an accessible food-image fallback when approved standalone photography is unavailable', () => {
+describe('homepage hero photography', () => {
+  it('renders the local hero photo eagerly with reserved dimensions and useful alternative text', () => {
+    const { container } = render(<HeroSection />);
+
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading).toHaveTextContent('Freshness for your everyday table.');
+    expect(heading).toHaveClass('hero-reveal-heading');
+    const primaryAction = screen.getByRole('link', { name: /Explore available food/ });
+    expect(primaryAction).toHaveAttribute('href', '#shop-categories');
+    expect(primaryAction.parentElement).toHaveClass('hero-reveal-actions');
+    expect(screen.getByRole('link', { name: /See daily meals/ })).toHaveAttribute(
+      'href',
+      '#daily-meals',
+    );
+    const image = screen.getByRole('img', { name: 'A basket filled with fresh vegetables' });
+    expect(image).toHaveAttribute('width', '1600');
+    expect(image).toHaveAttribute('height', '1200');
+    expect(image).toHaveAttribute('loading', 'eager');
+    expect(image).toHaveAttribute('fetchpriority', 'high');
+    expect(image.getAttribute('src')).toMatch(/hero-fresh-food-photo\.webp$/);
+    expect(image.parentElement).toHaveClass('aspect-[4/3]');
+    expect(image.parentElement).not.toHaveClass('bg-sage', 'border', 'rounded-[18px]');
+    const decorations = container.querySelectorAll('.hero-floating-asset');
+    expect(decorations).toHaveLength(3);
+    decorations.forEach((decoration) => {
+      expect(decoration).toHaveAttribute('aria-hidden', 'true');
+      expect(decoration).toHaveAttribute('alt', '');
+    });
+  });
+
+  it('shows an accessible fallback if the local image cannot load', () => {
     render(<HeroSection />);
 
+    fireEvent.error(screen.getByRole('img', { name: 'A basket filled with fresh vegetables' }));
+
     expect(
-      screen.getByRole('img', { name: 'Food photography is not available yet' }),
+      screen.getByRole('img', { name: 'Greenmince fresh food image unavailable' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('Food imagery is not available here yet.')).toBeInTheDocument();
+    expect(screen.getByText('Food image unavailable')).toBeInTheDocument();
   });
 });
