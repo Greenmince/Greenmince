@@ -32,6 +32,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Set up project Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
       - name: Test change classification and gate rules
         run: node --test .github/scripts/change-scope.test.mjs
 
@@ -180,10 +185,23 @@ jobs:
     needs: [detect-changes, backend-verification]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: Greenmince_Backend
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up project Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
       - name: Enforce required backend check result
         env:
           DETECTION_OK: ${{ needs.detect-changes.outputs.detection_ok }}
           VERIFICATION_REQUIRED: ${{ needs.detect-changes.outputs.backend }}
           VERIFICATION_RESULT: ${{ needs.backend-verification.result }}
-        run: node .github/scripts/quality-gate.mjs
+        run: node ../.github/scripts/quality-gate.mjs
