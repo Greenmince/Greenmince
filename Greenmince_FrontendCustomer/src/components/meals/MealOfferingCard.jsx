@@ -1,0 +1,69 @@
+import SafeFoodImage from '../common/SafeFoodImage.jsx';
+import StatusIndicator from '../common/StatusIndicator.jsx';
+import { formatPaiseAsInr } from '../../utils/currency.js';
+import { formatBusinessDate } from '../../utils/businessDate.js';
+
+const dietaryLabels = {
+  vegetarian: 'Vegetarian',
+  vegan: 'Vegan',
+  non_vegetarian: 'Non-vegetarian',
+  egg: 'Contains egg',
+  unknown: 'Diet not specified',
+};
+
+export default function MealOfferingCard({ period, deliveryDate, offering }) {
+  const { product, variant, availability } = offering;
+  const image = Array.isArray(product.images) ? product.images[0] : null;
+  const eligible = availability?.eligible === true;
+
+  return (
+    <article className="flex h-full min-w-0 flex-col rounded-[14px] border border-line bg-surface p-3">
+      <SafeFoodImage
+        image={image}
+        alt={image?.altText || product.name}
+        fallbackText="Meal photography coming soon"
+        className="aspect-[4/3] w-full rounded-xl object-cover"
+      />
+      <div className="flex flex-1 flex-col px-1 pb-1 pt-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusIndicator tone="neutral" className="!px-2 !py-1">
+            {period}
+          </StatusIndicator>
+          {product.dietaryClassification ? (
+            <span className="text-xs font-medium text-ink/65">
+              {dietaryLabels[product.dietaryClassification] || product.dietaryClassification}
+            </span>
+          ) : null}
+        </div>
+        <h3 className="mt-3 font-display text-xl leading-snug text-ink">{product.name}</h3>
+        {product.shortDescription ? (
+          <p className="mt-2 line-clamp-2 text-sm leading-6 text-ink/70">
+            {product.shortDescription}
+          </p>
+        ) : null}
+        <p className="mt-3 text-sm text-ink/70">
+          {[variant?.name, variant?.quantity?.amount, variant?.quantity?.unit]
+            .filter(Boolean)
+            .join(' · ') || 'Configured meal selection'}
+        </p>
+        <div className="mt-auto flex flex-wrap items-end justify-between gap-3 pt-5">
+          <div>
+            <p className="text-xs text-ink/60">Menu price</p>
+            <p className="mt-1 text-lg font-bold text-forest">
+              {formatPaiseAsInr(variant?.pricePaise) ?? 'Price unavailable'}
+            </p>
+          </div>
+          <StatusIndicator tone={eligible ? 'positive' : 'warning'}>
+            {eligible ? 'Eligible' : availability?.message || 'Not currently eligible'}
+          </StatusIndicator>
+        </div>
+        <p className="mt-3 border-t border-line pt-3 text-xs text-ink/60">
+          {formatBusinessDate(deliveryDate)
+            ? `Schedule date: ${formatBusinessDate(deliveryDate)}`
+            : 'Schedule date supplied by Greenmince'}
+        </p>
+        <p className="mt-2 text-xs text-ink/55">Ordering is completed in a later step.</p>
+      </div>
+    </article>
+  );
+}

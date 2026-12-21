@@ -1,57 +1,41 @@
-import OfferCard from './OfferCard.jsx';
-import OfferCollectionSection from './OfferCollectionSection.jsx';
+import ContentContainer from '../common/ContentContainer.jsx';
+import EmptyState from '../common/EmptyState.jsx';
+import LoadingSkeleton from '../common/LoadingSkeleton.jsx';
+import QueryErrorState from '../common/QueryErrorState.jsx';
+import SectionHeading from '../common/SectionHeading.jsx';
+import WeeklyPackageCard from '../weeklyPackages/WeeklyPackageCard.jsx';
 import { useGetPublicWeeklyPackagesQuery } from '../../redux/api/weeklyPackagesApi.js';
-import { formatPaiseAsInr } from '../../utils/currency.js';
-import { formatBusinessDate } from '../../utils/businessDate.js';
 
 export default function WeeklyPackagesSection() {
   const { data, isLoading, isError, error, refetch } = useGetPublicWeeklyPackagesQuery(undefined, {
     refetchOnFocus: true,
     refetchOnReconnect: true,
   });
-  const packages = Array.isArray(data) ? data : [];
+  const packages = Array.isArray(data) ? data.filter((item) => item?.package?.id) : [];
 
   return (
-    <OfferCollectionSection
-      id="weekly-packages"
-      eyebrow="Plan ahead"
-      title="Weekly meal packages"
-      description="View current package prices, dates and whether each package is available to order."
-      items={packages}
-      isLoading={isLoading}
-      isError={isError}
-      error={error}
-      onRetry={refetch}
-      emptyTitle="No weekly packages are listed right now"
-      emptyDescription="Check back when a customer-visible package is available."
-    >
-      {packages.map((evaluation) => {
-        const pkg = evaluation.package;
-        if (!pkg) return null;
-        const available = pkg.available && pkg.status === 'active';
-        return (
-          <OfferCard
-            key={pkg.id}
-            title={pkg.name}
-            description={pkg.description}
-            image={pkg.image}
-            price={formatPaiseAsInr(evaluation.pricePaise)}
-            status={
-              !available
-                ? 'Unavailable'
-                : evaluation.packageEligible
-                  ? 'Eligible for this window'
-                  : 'Not eligible for current window'
-            }
-            tone={!available ? 'unavailable' : evaluation.packageEligible ? 'positive' : 'warning'}
-            metadata={
-              evaluation.deliveryDates?.length
-                ? `Delivery dates from the schedule: ${formatBusinessDate(evaluation.deliveryDates[0])} to ${formatBusinessDate(evaluation.deliveryDates.at(-1))}`
-                : evaluation.reasons?.[0] || 'Delivery dates are supplied by the package service.'
-            }
-          />
-        );
-      })}
-    </OfferCollectionSection>
+    <ContentContainer id="weekly-packages" className="py-9 sm:py-12 lg:py-14">
+      <SectionHeading
+        eyebrow="Plan ahead"
+        title="Weekly meal packages"
+        description="Review published package pricing, configured meal dates and current booking eligibility."
+      />
+      {isLoading ? <LoadingSkeleton label="Loading weekly packages" count={3} /> : null}
+      {!isLoading && isError ? (
+        <QueryErrorState title="Weekly packages could not load" error={error} onRetry={refetch} />
+      ) : null}
+      {!isLoading && !isError && packages.length === 0 ? (
+        <EmptyState title="No weekly packages are listed right now">
+          Check back when a customer-visible package is available.
+        </EmptyState>
+      ) : null}
+      {!isLoading && !isError && packages.length > 0 ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {packages.map((evaluation) => (
+            <WeeklyPackageCard key={evaluation.package.id} evaluation={evaluation} />
+          ))}
+        </div>
+      ) : null}
+    </ContentContainer>
   );
 }

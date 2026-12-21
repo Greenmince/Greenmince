@@ -12,7 +12,10 @@ import { useGetPublicProductsQuery } from '../../redux/api/catalogApi.js';
 export default function ProductHighlightsSection({ categorySlug, onClearCategory }) {
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
-  const args = { page: 1, limit: 8, sort: 'displayOrder', direction: 'asc' };
+  const [pageState, setPageState] = useState({ categorySlug, search, page: 1 });
+  const page =
+    pageState.categorySlug === categorySlug && pageState.search === search ? pageState.page : 1;
+  const args = { page, limit: 8, sort: 'displayOrder', direction: 'asc' };
   if (categorySlug) args.category = categorySlug;
   if (search) args.search = search;
 
@@ -25,6 +28,7 @@ export default function ProductHighlightsSection({ categorySlug, onClearCategory
   function submitSearch(event) {
     event.preventDefault();
     setSearch(searchInput.trim());
+    setPageState({ categorySlug, search: searchInput.trim(), page: 1 });
   }
 
   return (
@@ -76,6 +80,32 @@ export default function ProductHighlightsSection({ categorySlug, onClearCategory
         </EmptyState>
       ) : null}
       {!isLoading && !isError && products.length > 0 ? <ProductGrid products={products} /> : null}
+      {!isLoading && !isError && products.length > 0 && data?.pagination ? (
+        <nav
+          aria-label="Product results pages"
+          className="mt-6 flex items-center justify-center gap-4"
+        >
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={page <= 1}
+            onClick={() => setPageState({ categorySlug, search, page: Math.max(1, page - 1) })}
+          >
+            Previous
+          </Button>
+          <span className="text-sm text-ink/70" aria-live="polite">
+            Page {data.pagination.page} of {Math.max(1, data.pagination.totalPages)}
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={page >= data.pagination.totalPages}
+            onClick={() => setPageState({ categorySlug, search, page: page + 1 })}
+          >
+            Next
+          </Button>
+        </nav>
+      ) : null}
     </ContentContainer>
   );
 }

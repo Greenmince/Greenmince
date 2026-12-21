@@ -83,7 +83,10 @@ function successfulRoutes(overrides = {}) {
     if (!body)
       return jsonResponse({ success: false, code: 'NOT_FOUND', message: 'Not found' }, 404);
     if (body instanceof Response) return body;
-    if (typeof body === 'function') return body(url, request);
+    if (typeof body === 'function') {
+      const response = body(url, request);
+      return response instanceof Response ? response : jsonResponse(response);
+    }
     return jsonResponse(body);
   });
 }
@@ -238,6 +241,33 @@ describe('backend-integrated customer homepage', () => {
     expect(screen.getByText('Unavailable for this schedule')).toBeInTheDocument();
   });
 
+  it('uses bounded backend product pagination and exposes no cart mutation', async () => {
+    const fetchMock = successfulRoutes({
+      '/catalog/products': (url) => {
+        const page = Number(url.searchParams.get('page') || 1);
+        return envelope([{ ...product, id: `tomato-${page}`, name: `Tomatoes page ${page}` }], {
+          page,
+          limit: 8,
+          totalItems: 9,
+          totalPages: 2,
+        });
+      },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderHomepage(createTestStore());
+
+    expect(await screen.findByRole('heading', { name: 'Tomatoes page 1' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('heading', { name: 'Tomatoes page 2' })).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(
+        ([request]) => new URL(request.url).searchParams.get('page') === '2',
+      ),
+    ).toBe(true);
+    expect(screen.queryByRole('button', { name: /add to cart/i })).not.toBeInTheDocument();
+  });
+
   it('shows bounded section-level API errors and retry controls', async () => {
     vi.stubGlobal(
       'fetch',
@@ -270,8 +300,8 @@ describe('backend-integrated customer homepage', () => {
             },
             pricePaise: 12900,
             packageEligible: false,
+            bookingState: 'closed',
             deliveryDates: [],
-            reasons: ['The package window is closed.'],
           },
         ]),
         '/combo-offers/': envelope(
@@ -309,12 +339,105 @@ describe('backend-integrated customer homepage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Family meals' })).toBeInTheDocument();
     expect(screen.getByText('₹129')).toBeInTheDocument();
-    expect(screen.getByText('The package window is closed.')).toBeInTheDocument();
+    expect(screen.getByText('Booking window closed')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Kitchen combo' })).toBeInTheDocument();
     expect(screen.getByText('₹52')).toBeInTheDocument();
     expect(screen.getByText('Not currently eligible')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Seasonal day' })).toBeInTheDocument();
     expect(screen.getByText('No eligible selection currently returned')).toBeInTheDocument();
+  });
+
+  it('renders returned meal offerings with schedule date and server eligibility only', async () => {
+    const mealProduct = {
+      id: 'meal-1',
+      name: 'Vegetable breakfast bowl',
+      shortDescription: 'Prepared meal from the published menu',
+      dietaryClassification: 'vegetarian',
+      images: [],
+    };
+    vi.stubGlobal(
+      'fetch',
+      successfulRoutes({
+        '/scheduling/menu': envelope({
+          deliveryDate: '2030-01-04',
+          timeZone: 'Asia/Kolkata',
+          mealPeriods: {
+            breakfast: {
+              visible: true,
+              eligible: true,
+              deliveryDate: '2030-01-04',
+              offerings: [
+                {
+                  product: mealProduct,
+                  variant: {
+                    id: 'meal-v1',
+                    name: 'One serving',
+                    quantity: { amount: '1', unit: 'portion' },
+                    pricePaise: 7350,
+                  },
+                  availability: { eligible: true },
+                },
+              ],
+            },
+            lunch: {
+              visible: false,
+              eligible: false,
+              message: 'Lunch is not published.',
+              offerings: [],
+            },
+            dinner: { visible: false, eligible: false, offerings: [] },
+          },
+        }),
+      }),
+    );
+    renderHomepage(createTestStore());
+
+    const mealHeading = await screen.findByRole('heading', { name: 'Vegetable breakfast bowl' });
+    expect(mealHeading).toBeInTheDocument();
+    expect(within(mealHeading.closest('article')).getByText(/4 Jan 2030/)).toBeInTheDocument();
+    expect(screen.getByText('Eligible')).toBeInTheDocument();
+    expect(screen.getByText(/Lunch: Lunch is not published/)).toBeInTheDocument();
+    expect(screen.queryByText(/invented/i)).not.toBeInTheDocument();
+  });
+
+  it('shows backend weekly package dates, five returned schedule entries and booking state', async () => {
+    vi.stubGlobal(
+      'fetch',
+      successfulRoutes({
+        '/weekly-packages/': envelope([
+          {
+            package: {
+              id: 'weekly-lunch-1',
+              name: 'Weekday lunch plan',
+              description: 'Published lunch package',
+              mealPeriod: 'lunch',
+              pricePaise: 124500,
+              available: true,
+              status: 'active',
+            },
+            pricePaise: 124500,
+            packageEligible: true,
+            bookingState: 'open',
+            fixedSlot: 'noon',
+            deliveryDates: ['2030-01-07', '2030-01-08', '2030-01-09', '2030-01-10', '2030-01-11'],
+            days: ['2030-01-07', '2030-01-08', '2030-01-09', '2030-01-10', '2030-01-11'].map(
+              (deliveryDate, index) => ({
+                deliveryDate,
+                meals: [{ product: { name: `Published lunch ${index + 1}` }, eligible: true }],
+              }),
+            ),
+            dateAvailability: [],
+          },
+        ]),
+      }),
+    );
+    renderHomepage(createTestStore());
+
+    expect(await screen.findByRole('heading', { name: 'Weekday lunch plan' })).toBeInTheDocument();
+    expect(screen.getByText('Eligible for current booking window')).toBeInTheDocument();
+    expect(screen.getByText('Published lunch 1')).toBeInTheDocument();
+    expect(screen.getByText('Published lunch 5')).toBeInTheDocument();
+    expect(screen.getByText(/Configured delivery dates: 7 Jan 2030/)).toBeInTheDocument();
   });
 
   it('keeps category and product results separate from empty offering responses', async () => {

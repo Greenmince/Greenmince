@@ -19,7 +19,8 @@ function formatQuantity(quantity) {
 
 export default function ProductCard({ product }) {
   const variants = Array.isArray(product.variants) ? product.variants : [];
-  const [selectedId, setSelectedId] = useState(variants[0]?.id ?? '');
+  const [selection, setSelection] = useState({ productId: product.id, variantId: '' });
+  const selectedId = selection.productId === product.id ? selection.variantId : '';
   const selected = variants.find((variant) => variant.id === selectedId) ?? variants[0];
   const price = formatPaiseAsInr(selected?.pricePaise);
   const catalogAvailable =
@@ -28,7 +29,7 @@ export default function ProductCard({ product }) {
   const image = Array.isArray(product.images) ? product.images[0] : null;
 
   return (
-    <article className="group flex h-full flex-col overflow-hidden rounded-[14px] border border-line bg-surface p-3 shadow-[0_6px_22px_rgba(36,42,35,0.04)] transition-shadow hover:shadow-[0_12px_32px_rgba(36,42,35,0.09)]">
+    <article className="group flex h-full min-w-0 flex-col overflow-hidden rounded-[14px] border border-line bg-surface p-3 transition-shadow hover:shadow-[0_12px_32px_rgba(36,42,35,0.09)]">
       <SafeFoodImage
         image={image}
         alt={image?.altText || product.name}
@@ -46,23 +47,29 @@ export default function ProductCard({ product }) {
             <span className="text-xs font-medium text-ink/65">{product.promotionalLabel}</span>
           ) : null}
         </div>
-        <h3 className="mt-3 font-display text-xl leading-snug text-ink">{product.name}</h3>
-        <p className="mt-2 line-clamp-2 text-sm leading-6 text-ink/70">
-          {product.shortDescription}
-        </p>
-
+        <h3 className="mt-3 break-words font-display text-xl leading-snug text-ink">
+          {product.name}
+        </h3>
+        {product.shortDescription ? (
+          <p className="mt-2 line-clamp-2 text-sm leading-6 text-ink/70">
+            {product.shortDescription}
+          </p>
+        ) : null}
         {variants.length > 1 ? (
           <label className="mt-4 grid gap-1.5 text-xs font-semibold text-ink/75">
             Choose a variant to view its price
             <select
               aria-label={`Choose a variant for ${product.name}`}
               value={selected?.id ?? ''}
-              onChange={(event) => setSelectedId(event.target.value)}
-              className="min-h-10 rounded-lg border border-line bg-surface px-3 text-sm font-medium text-ink"
+              onChange={(event) =>
+                setSelection({ productId: product.id, variantId: event.target.value })
+              }
+              className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
             >
               {variants.map((variant) => (
                 <option key={variant.id} value={variant.id}>
                   {[variant.name, formatQuantity(variant.quantity)].filter(Boolean).join(' · ')}
+                  {variant.catalogAvailability !== 'available' ? ' — unavailable' : ''}
                 </option>
               ))}
             </select>
@@ -72,18 +79,24 @@ export default function ProductCard({ product }) {
             {selected.name}
             {formatQuantity(selected.quantity) ? ` · ${formatQuantity(selected.quantity)}` : ''}
           </p>
-        ) : null}
+        ) : (
+          <p className="mt-4 text-sm text-ink/70">No selectable variant is currently listed.</p>
+        )}
 
         <div className="mt-auto flex flex-wrap items-end justify-between gap-3 pt-5">
           <div>
             <p className="text-xs text-ink/60">Selected variant</p>
-            <p className="mt-1 text-lg font-bold text-forest">{price || 'Price unavailable'}</p>
+            <p className="mt-1 text-lg font-bold text-forest">{price ?? 'Price unavailable'}</p>
           </div>
           <StatusIndicator
             tone={catalogAvailable ? 'positive' : 'unavailable'}
             className="max-w-full text-center"
           >
-            {catalogAvailable ? 'Listed in catalogue' : 'Temporarily unavailable'}
+            {!selected
+              ? 'Unavailable'
+              : catalogAvailable
+                ? 'Listed in catalogue'
+                : 'Temporarily unavailable'}
           </StatusIndicator>
         </div>
         <p className="mt-3 border-t border-line pt-3 text-xs leading-5 text-ink/65">
@@ -93,9 +106,7 @@ export default function ProductCard({ product }) {
               ? scheduling.message || 'Not currently eligible under the schedule.'
               : 'Current date, slot and capacity are confirmed before ordering.'}
         </p>
-        <p className="mt-2 text-xs text-ink/55">
-          Product details and ordering will be available in a later step.
-        </p>
+        <p className="mt-2 text-xs text-ink/55">Ordering is completed in a later step.</p>
       </div>
     </article>
   );
