@@ -1,0 +1,247 @@
+import { Provider } from 'react-redux';
+import { MemoryRouter } from 'react-router';
+import { configureStore } from '@reduxjs/toolkit';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import HomePage from '../../../src/pages/home/HomePage.jsx';
+import { baseApi } from '../../../src/redux/api/baseApi.js';
+import sessionReducer from '../../../src/redux/slices/sessionSlice.js';
+import { clearCsrfToken } from '../../../src/redux/api/session.js';
+
+const envelope = (data, pagination) => ({
+  success: true,
+  data,
+  ...(pagination ? { pagination } : {}),
+});
+const jsonResponse = (body, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+
+const product = {
+  id: 'tomato-1',
+  name: 'Local tomatoes',
+  shortDescription: 'Customer catalogue description',
+  dietaryClassification: 'vegan',
+  catalogAvailability: 'available',
+  images: [],
+  variants: [
+    {
+      id: 'tomato-500g',
+      name: '500 g',
+      quantity: { amount: '500', unit: 'g' },
+      pricePaise: 4500,
+      catalogAvailability: 'available',
+      orderingAvailability: { eligible: true, deliveryDate: '2030-01-04' },
+    },
+    {
+      id: 'tomato-1kg',
+      name: '1 kg',
+      quantity: { amount: '1', unit: 'kg' },
+      pricePaise: 8200,
+      catalogAvailability: 'available',
+      orderingAvailability: { eligible: false, message: 'Unavailable for this schedule' },
+    },
+  ],
+};
+
+function successfulRoutes(overrides = {}) {
+  const responses = {
+    '/catalog/categories': envelope([
+      { id: 'produce', slug: 'produce', name: 'Produce', image: null },
+    ]),
+    '/catalog/products': envelope([{ ...product }], { page: 1, limit: 8, total: 1, pages: 1 }),
+    '/scheduling/status': envelope({
+      effectiveOrdering: {
+        state: 'closed',
+        orderableNow: false,
+        message: 'The current window is closed.',
+      },
+      newOrderAcceptance: 'accepting',
+      targetDeliveryDate: '2030-01-04',
+    }),
+    '/scheduling/menu': envelope({
+      deliveryDate: '2030-01-04',
+      timeZone: 'Asia/Kolkata',
+      mealPeriods: {
+        breakfast: { visible: true, eligible: false, message: 'Breakfast is unavailable.' },
+        lunch: { visible: false, eligible: false, offerings: [] },
+        dinner: { visible: false, eligible: false, offerings: [] },
+      },
+    }),
+    '/weekly-packages/': envelope([]),
+    '/combo-offers/': envelope([], { page: 1, limit: 4, total: 0, pages: 0 }),
+    '/special-days/': envelope([]),
+    ...overrides,
+  };
+  return vi.fn(async (request) => {
+    const url = new URL(request.url);
+    const key = url.pathname.replace('/api/v1', '');
+    const body = responses[key];
+    if (!body)
+      return jsonResponse({ success: false, code: 'NOT_FOUND', message: 'Not found' }, 404);
+    if (body instanceof Response) return body;
+    if (typeof body === 'function') return body(url, request);
+    return jsonResponse(body);
+  });
+}
+
+function createTestStore() {
+  return configureStore({
+    reducer: { [baseApi.reducerPath]: baseApi.reducer, session: sessionReducer },
+    middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(baseApi.middleware),
+  });
+}
+
+function renderHomepage(store) {
+  return render(
+    <Provider store={store}>
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>
+    </Provider>,
+  );
+}
+
+describe('backend-integrated customer homepage', () => {
+  beforeEach(() => {
+    clearCsrfToken();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders editorial discovery and backend-provided ordering, category, product and menu data', async () => {
+    vi.stubGlobal('fetch', successfulRoutes());
+    renderHomepage(createTestStore());
+
+    expect(
+      screen.getByRole('heading', { name: 'Freshness for your everyday table.' }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('The current window is closed.')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Produce/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Local tomatoes' })).toBeInTheDocument();
+    expect(screen.getByText('₹45')).toBeInTheDocument();
+    expect(screen.getByText('Vegan')).toBeInTheDocument();
+    expect(screen.getByText(/Breakfast is unavailable/)).toBeInTheDocument();
+    expect(screen.getByText('No weekly packages are listed right now')).toBeInTheDocument();
+    expect(screen.getByText('No combo offers are listed right now')).toBeInTheDocument();
+    expect(screen.getByText('No Special Days are listed right now')).toBeInTheDocument();
+  });
+
+  it('requests a selected backend category and renders the selected variant value', async () => {
+    const fetchMock = successfulRoutes();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderHomepage(createTestStore());
+
+    await user.click((await screen.findAllByRole('button', { name: /Produce/ }))[0]);
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([request]) => new URL(request.url).searchParams.get('category') === 'produce',
+        ),
+      ).toBe(true);
+    });
+    const variants = await screen.findAllByRole('combobox', {
+      name: 'Choose a variant for Local tomatoes',
+    });
+    const variant = variants.at(-1);
+    await user.selectOptions(variant, 'tomato-1kg');
+    expect(screen.getByText('₹82')).toBeInTheDocument();
+    expect(screen.getByText('Unavailable for this schedule')).toBeInTheDocument();
+  });
+
+  it('shows bounded section-level API errors and retry controls', async () => {
+    vi.stubGlobal(
+      'fetch',
+      successfulRoutes({
+        '/catalog/categories': jsonResponse(
+          { success: false, code: 'TEMPORARY', message: 'Category service unavailable' },
+          503,
+        ),
+      }),
+    );
+    renderHomepage(createTestStore());
+
+    expect(await screen.findByText('Categories could not load')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('renders only returned package, combo and seasonal offer values and eligibility', async () => {
+    vi.stubGlobal(
+      'fetch',
+      successfulRoutes({
+        '/weekly-packages/': envelope([
+          {
+            package: {
+              id: 'weekly-1',
+              name: 'Family meals',
+              description: 'Published weekly package',
+              available: true,
+              status: 'active',
+              image: null,
+            },
+            pricePaise: 12900,
+            packageEligible: false,
+            deliveryDates: [],
+            reasons: ['The package window is closed.'],
+          },
+        ]),
+        '/combo-offers/': envelope(
+          [
+            {
+              combo: {
+                id: 'combo-1',
+                name: 'Kitchen combo',
+                description: 'Published combination',
+                pricePaise: 5200,
+                image: null,
+              },
+              deliveryDate: '2030-01-04',
+              eligibleSlots: [],
+              eligible: false,
+            },
+          ],
+          { page: 1, limit: 4, totalItems: 1, totalPages: 1 },
+        ),
+        '/special-days/': envelope([
+          {
+            event: {
+              id: 'event-1',
+              name: 'Seasonal day',
+              description: 'Published seasonal offering',
+              banner: null,
+              eligibleDeliveryDate: null,
+            },
+            orderable: false,
+          },
+        ]),
+      }),
+    );
+    renderHomepage(createTestStore());
+
+    expect(await screen.findByRole('heading', { name: 'Family meals' })).toBeInTheDocument();
+    expect(screen.getByText('₹129')).toBeInTheDocument();
+    expect(screen.getByText('The package window is closed.')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Kitchen combo' })).toBeInTheDocument();
+    expect(screen.getByText('₹52')).toBeInTheDocument();
+    expect(screen.getByText('Not currently eligible')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Seasonal day' })).toBeInTheDocument();
+    expect(screen.getByText('No eligible selection currently returned')).toBeInTheDocument();
+  });
+
+  it('keeps category and product results separate from empty offering responses', async () => {
+    vi.stubGlobal('fetch', successfulRoutes());
+    renderHomepage(createTestStore());
+
+    const categorySection = document.getElementById('shop-categories');
+    expect(
+      await within(categorySection).findByRole('button', { name: /Produce/ }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Weekly meal packages' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Cart.*later/i)).not.toBeInTheDocument();
+  });
+});
