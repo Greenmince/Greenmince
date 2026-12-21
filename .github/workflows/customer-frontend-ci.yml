@@ -1,0 +1,109 @@
+name: Customer Frontend CI
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect-changes:
+    name: Detect verification scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+      customer: ${{ steps.scope.outputs.customer }}
+      detection_ok: ${{ steps.scope.outcome == 'success' }}
+    steps:
+      - name: Check out comparison history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test change classification and gate rules
+        run: node --test .github/scripts/change-scope.test.mjs
+
+      - name: Detect changed project areas
+        id: scope
+        continue-on-error: true
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: node .github/scripts/change-scope.mjs
+
+  customer-frontend-verification:
+    name: Customer frontend checks
+    needs: detect-changes
+    if: ${{ always() && (needs.detect-changes.outputs.customer == 'true' || needs.detect-changes.outputs.detection_ok != 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Greenmince_FrontendCustomer
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: Greenmince_FrontendCustomer/package-lock.json
+
+      - name: Print runtime versions
+        run: |
+          node --version
+          npm --version
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify installed dependencies
+        run: npm ls --depth=0
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Check Prettier formatting
+        run: npm run format:check
+
+      - name: Run automated tests
+        run: npm test
+
+      - name: Build production bundle
+        env:
+          VITE_API_BASE_URL: https://api.greenmince.example.invalid
+        run: npm run build
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+  customer-frontend-quality-checks:
+    name: Customer Frontend Quality Checks
+    if: always()
+    needs: [detect-changes, customer-frontend-verification]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enforce required customer frontend check result
+        env:
+          DETECTION_OK: ${{ needs.detect-changes.outputs.detection_ok }}
+          VERIFICATION_REQUIRED: ${{ needs.detect-changes.outputs.customer }}
+          VERIFICATION_RESULT: ${{ needs.customer-frontend-verification.result }}
+        run: node .github/scripts/quality-gate.mjs

@@ -17,8 +17,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-quality-checks:
-    name: Backend Quality Checks
+  detect-changes:
+    name: Detect verification scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+      customer: ${{ steps.scope.outputs.customer }}
+      detection_ok: ${{ steps.scope.outcome == 'success' }}
+    steps:
+      - name: Check out comparison history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test change classification and gate rules
+        run: node --test .github/scripts/change-scope.test.mjs
+
+      - name: Detect changed project areas
+        id: scope
+        continue-on-error: true
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: node .github/scripts/change-scope.mjs
+
+  backend-verification:
+    name: Backend regression and coverage
+    needs: detect-changes
+    if: ${{ always() && (needs.detect-changes.outputs.backend == 'true' || needs.detect-changes.outputs.detection_ok != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -145,3 +173,17 @@ jobs:
           if [[ -n "${GREENMINCE_MONGO_CONTAINER_ID:-}" ]]; then
             docker rm --force "$GREENMINCE_MONGO_CONTAINER_ID" >/dev/null 2>&1 || true
           fi
+
+  backend-quality-checks:
+    name: Backend Quality Checks
+    if: always()
+    needs: [detect-changes, backend-verification]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enforce required backend check result
+        env:
+          DETECTION_OK: ${{ needs.detect-changes.outputs.detection_ok }}
+          VERIFICATION_REQUIRED: ${{ needs.detect-changes.outputs.backend }}
+          VERIFICATION_RESULT: ${{ needs.backend-verification.result }}
+        run: node .github/scripts/quality-gate.mjs
