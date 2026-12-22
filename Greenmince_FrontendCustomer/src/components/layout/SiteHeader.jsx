@@ -15,7 +15,7 @@ import { useSelector } from 'react-redux';
 import greenminceLogo from '../../assets/brand/greenmince-logo-optimized.webp';
 
 const discoveryLinks = [
-  ['Shop', '/#shop-categories', Store],
+  ['Shop', '/shop', Store],
   ['Daily meals', '/#daily-meals', CookingPot],
   ['Weekly packages', '/#weekly-packages', CalendarDays],
   ['Combo offers', '/#combo-offers', Gift],
@@ -81,7 +81,7 @@ export default function SiteHeader() {
           ))}
           <Link
             className="rounded-full p-2 text-forest hover:bg-sage"
-            to="/#product-search"
+            to="/shop"
             aria-label="Search products"
           >
             <Search aria-hidden="true" className="size-5" />
@@ -105,7 +105,7 @@ export default function SiteHeader() {
         <div className="flex items-center gap-2 xl:hidden">
           <Link
             className="grid size-10 place-items-center rounded-full text-forest hover:bg-sage"
-            to="/#product-search"
+            to="/shop"
             aria-label="Search products"
           >
             <Search aria-hidden="true" className="size-5" />

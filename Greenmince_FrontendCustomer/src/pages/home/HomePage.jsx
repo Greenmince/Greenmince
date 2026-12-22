@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router';
 import ComboOffersSection from '../../components/home/ComboOffersSection.jsx';
 import DailyMealsSection from '../../components/home/DailyMealsSection.jsx';
 import HeroSection from '../../components/home/HeroSection.jsx';
@@ -10,12 +11,18 @@ import WeeklyPackagesSection from '../../components/home/WeeklyPackagesSection.j
 
 export default function HomePage() {
   const [categorySlug, setCategorySlug] = useState('');
+  const navigate = useNavigate();
 
   return (
     <>
       <HeroSection />
       <OrderingStatusSection />
-      <CategorySection onSelectCategory={setCategorySlug} />
+      <CategorySection
+        onSelectCategory={(slug) => {
+          setCategorySlug(slug);
+          navigate(`/categories/${slug}`);
+        }}
+      />
       <ProductHighlightsSection
         categorySlug={categorySlug}
         onClearCategory={() => setCategorySlug('')}

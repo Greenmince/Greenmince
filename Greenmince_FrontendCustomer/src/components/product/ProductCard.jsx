@@ -2,6 +2,7 @@ import { useState } from 'react';
 import SafeFoodImage from '../common/SafeFoodImage.jsx';
 import StatusIndicator from '../common/StatusIndicator.jsx';
 import { formatPaiseAsInr } from '../../utils/currency.js';
+import { Link } from 'react-router';
 
 const dietaryLabels = {
   vegetarian: 'Vegetarian',
@@ -38,6 +39,14 @@ export default function ProductCard({ product }) {
       />
       <div className="flex flex-1 flex-col px-1 pb-1 pt-4">
         <div className="flex flex-wrap items-center gap-2">
+          {product.category?.name && product.category?.slug ? (
+            <Link
+              className="rounded-full bg-sage px-2.5 py-1 text-xs font-semibold text-forest hover:underline"
+              to={`/categories/${encodeURIComponent(product.category.slug)}`}
+            >
+              {product.category.name}
+            </Link>
+          ) : null}
           {product.dietaryClassification ? (
             <StatusIndicator tone="neutral" className="!px-2 !py-1">
               {dietaryLabels[product.dietaryClassification] || product.dietaryClassification}
@@ -48,7 +57,9 @@ export default function ProductCard({ product }) {
           ) : null}
         </div>
         <h3 className="mt-3 break-words font-display text-xl leading-snug text-ink">
-          {product.name}
+          <Link className="hover:text-forest" to={`/products/${encodeURIComponent(product.slug)}`}>
+            {product.name}
+          </Link>
         </h3>
         {product.shortDescription ? (
           <p className="mt-2 line-clamp-2 text-sm leading-6 text-ink/70">
@@ -107,6 +118,12 @@ export default function ProductCard({ product }) {
               : 'Current date, slot and capacity are confirmed before ordering.'}
         </p>
         <p className="mt-2 text-xs text-ink/55">Ordering is completed in a later step.</p>
+        <Link
+          className="mt-3 inline-flex min-h-11 items-center justify-center rounded-lg border border-line px-3 text-sm font-semibold text-forest hover:bg-sage focus-visible:outline-forest"
+          to={`/products/${encodeURIComponent(product.slug)}`}
+        >
+          View product details
+        </Link>
       </div>
     </article>
   );

@@ -14,6 +14,8 @@ const VerifyPage = lazy(() => import('../pages/auth/VerifyPage.jsx'));
 const ForgotPasswordPage = lazy(() => import('../pages/auth/ForgotPasswordPage.jsx'));
 const ResetPasswordPage = lazy(() => import('../pages/auth/ResetPasswordPage.jsx'));
 const CustomerAreaPage = lazy(() => import('../pages/account/CustomerAreaPage.jsx'));
+const ShopPage = lazy(() => import('../pages/shop/ShopPage.jsx'));
+const ProductDetailsPage = lazy(() => import('../pages/shop/ProductDetailsPage.jsx'));
 
 export default function AppRoutes() {
   return (
@@ -22,6 +24,9 @@ export default function AppRoutes() {
         <Routes>
           <Route element={<CustomerLayout />}>
             <Route index element={<HomePage />} />
+            <Route path="shop" element={<ShopPage />} />
+            <Route path="categories/:slug" element={<ShopPage />} />
+            <Route path="products/:slug" element={<ProductDetailsPage />} />
             <Route element={<GuestRoute />}>
               <Route path="account/login" element={<SignInPage />} />
               <Route path="account/register" element={<RegisterPage />} />

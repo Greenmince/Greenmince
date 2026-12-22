@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import Button from '../common/Button.jsx';
 import ContentContainer from '../common/ContentContainer.jsx';
 import EmptyState from '../common/EmptyState.jsx';
@@ -39,6 +40,14 @@ export default function ProductHighlightsSection({ categorySlug, onClearCategory
         description="Explore current catalogue prices and availability. Final delivery options are confirmed before an order is placed."
         id="product-heading"
       />
+      <p className="mb-5">
+        <Link
+          className="font-semibold text-forest underline"
+          to={`/shop${categorySlug ? `?category=${encodeURIComponent(categorySlug)}` : ''}`}
+        >
+          Browse the full shop
+        </Link>
+      </p>
       <form
         id="product-search"
         role="search"

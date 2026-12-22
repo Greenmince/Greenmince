@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { MemoryRouter } from 'react-router';
 import ProductCard from '../../../src/components/product/ProductCard.jsx';
 import { formatPaiseAsInr } from '../../../src/utils/currency.js';
 
@@ -10,6 +11,7 @@ const product = {
   shortDescription: 'A returned catalog description',
   catalogAvailability: 'available',
   dietaryClassification: 'vegetarian',
+  category: { id: 'category-1', slug: 'produce', name: 'Produce' },
   images: [],
   variants: [
     {
@@ -32,7 +34,15 @@ const product = {
 describe('ProductCard', () => {
   it('changes displayed price and unavailable state for the selected returned variant', async () => {
     const user = userEvent.setup();
-    render(<ProductCard product={product} />);
+    render(
+      <MemoryRouter>
+        <ProductCard product={product} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Produce' })).toHaveAttribute(
+      'href',
+      '/categories/produce',
+    );
 
     await user.selectOptions(screen.getByRole('combobox'), 'large');
     expect(screen.getByText(formatPaiseAsInr(12000))).toBeInTheDocument();
@@ -42,10 +52,18 @@ describe('ProductCard', () => {
 
   it('reconciles a selected variant when refreshed product data no longer contains it', async () => {
     const user = userEvent.setup();
-    const { rerender } = render(<ProductCard product={product} />);
+    const { rerender } = render(
+      <MemoryRouter>
+        <ProductCard product={product} />
+      </MemoryRouter>,
+    );
     await user.selectOptions(screen.getByRole('combobox'), 'large');
 
-    rerender(<ProductCard product={{ ...product, variants: [product.variants[0]] }} />);
+    rerender(
+      <MemoryRouter>
+        <ProductCard product={{ ...product, variants: [product.variants[0]] }} />
+      </MemoryRouter>,
+    );
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(screen.getByText(formatPaiseAsInr(4500))).toBeInTheDocument();
     expect(screen.getByText('Small pack · 250 g')).toBeInTheDocument();
@@ -56,10 +74,18 @@ describe('ProductCard', () => {
       ...product,
       variants: [{ ...product.variants[0], pricePaise: 0 }],
     };
-    const { rerender } = render(<ProductCard product={freeItem} />);
+    const { rerender } = render(
+      <MemoryRouter>
+        <ProductCard product={freeItem} />
+      </MemoryRouter>,
+    );
     expect(screen.getByText(formatPaiseAsInr(0))).toBeInTheDocument();
 
-    rerender(<ProductCard product={{ ...product, variants: [] }} />);
+    rerender(
+      <MemoryRouter>
+        <ProductCard product={{ ...product, variants: [] }} />
+      </MemoryRouter>,
+    );
     expect(screen.getByText('Price unavailable')).toBeInTheDocument();
     expect(screen.getByText('No selectable variant is currently listed.')).toBeInTheDocument();
   });

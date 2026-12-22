@@ -19,7 +19,7 @@ export default function BottomNavigation() {
           <House aria-hidden="true" className="size-5" />
           Home
         </Link>
-        <Link className={itemClass} to="/#shop-categories">
+        <Link className={itemClass} to="/shop">
           <Store aria-hidden="true" className="size-5" />
           Shop
         </Link>

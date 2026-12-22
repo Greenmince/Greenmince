@@ -19,8 +19,13 @@ export const catalogApi = baseApi.injectEndpoints({
       }),
       keepUnusedDataFor: 30,
     }),
+    getPublicProduct: builder.query({
+      query: (slug) => `/catalog/products/${encodeURIComponent(slug)}`,
+      keepUnusedDataFor: 30,
+    }),
   }),
   overrideExisting: false,
 });
 
-export const { useGetPublicCategoriesQuery, useGetPublicProductsQuery } = catalogApi;
+export const { useGetPublicCategoriesQuery, useGetPublicProductsQuery, useGetPublicProductQuery } =
+  catalogApi;
