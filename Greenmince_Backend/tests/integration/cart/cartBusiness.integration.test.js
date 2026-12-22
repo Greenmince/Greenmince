@@ -6236,6 +6236,18 @@ suite('real persisted cart business integration', () => {
     async (mutationName) => {
       const publicationWeek =
         mutationName === 'menu publication writer' ? setNextWeeklyBookingClock() : null;
+      const controlWeek = [
+        'ordering-control writer',
+        'date-specific restriction writer',
+        'meal-period restriction writer',
+      ].includes(mutationName)
+        ? getNextWeeklyBusinessFixture()
+        : null;
+      if (controlWeek) clock = controlWeek.clock;
+      const weekendDates =
+        mutationName === 'exact-date weekend exception writer'
+          ? getNextWeekendBusinessDates()
+          : null;
       await checkoutService.updatePaymentPolicy(
         { expectedVersion: 0, onlineEnabled: true },
         admin.user._id,
@@ -6415,7 +6427,7 @@ suite('real persisted cart business integration', () => {
         if (mutationName === 'ordering-control writer') {
           const effective = await adminCall(
             'get',
-            '/api/v1/admin/scheduling/controls/effective?deliveryDate=2026-12-21',
+            `/api/v1/admin/scheduling/controls/effective?deliveryDate=${controlWeek.deliveryDates[0]}`,
           );
           const version = Number(effective.headers.etag.replaceAll('"', ''));
           return adminCall('put', '/api/v1/admin/scheduling/controls/global', version).send({
@@ -6426,7 +6438,7 @@ suite('real persisted cart business integration', () => {
         if (mutationName === 'date-specific restriction writer')
           return adminCall('post', '/api/v1/admin/scheduling/controls/restrictions').send({
             scope: 'date_product',
-            deliveryDate: '2026-12-21',
+            deliveryDate: controlWeek.deliveryDates[0],
             targetId: String(products[0].product._id),
             open: false,
             reason: 'Coordinated checkout race',
@@ -6434,7 +6446,7 @@ suite('real persisted cart business integration', () => {
         if (mutationName === 'meal-period restriction writer') {
           const effective = await adminCall(
             'get',
-            '/api/v1/admin/scheduling/controls/effective?deliveryDate=2026-12-21',
+            `/api/v1/admin/scheduling/controls/effective?deliveryDate=${controlWeek.deliveryDates[0]}`,
           );
           const version = Number(effective.headers.etag.replaceAll('"', ''));
           return adminCall('put', '/api/v1/admin/scheduling/controls/global', version).send({
@@ -6444,7 +6456,7 @@ suite('real persisted cart business integration', () => {
         }
         if (mutationName === 'exact-date weekend exception writer')
           return adminCall('post', '/api/v1/admin/scheduling/controls/weekend-exceptions').send({
-            deliveryDate: '2026-12-26',
+            deliveryDate: weekendDates.saturday,
             mealPeriod: 'lunch',
             customerMessage: 'Coordinated checkout race',
           });

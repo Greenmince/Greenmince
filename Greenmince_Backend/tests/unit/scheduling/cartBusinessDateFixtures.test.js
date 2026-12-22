@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getBusinessDateTime } from '../../../src/utils/scheduling/businessTime.js';
+import {
+  getBusinessDateTime,
+  getBusinessWeekday,
+  getNextBusinessDate,
+} from '../../../src/utils/scheduling/businessTime.js';
 import {
   getNextWeekendBusinessDates,
   getNextWeeklyBusinessFixture,
@@ -55,5 +59,23 @@ describe('cart business integration date fixtures', () => {
       '2026-12-31',
       '2027-01-01',
     ]);
+  });
+
+  it.each([
+    ['just before midnight in IST', '2026-12-26T18:29:59.999Z'],
+    ['at midnight in IST', '2026-12-26T18:30:00.000Z'],
+    ['on the following day', '2026-12-27T06:30:00.000Z'],
+  ])('derives future writer dates %s from the supplied instant', (_label, instantValue) => {
+    const instant = new Date(instantValue);
+    const currentBusinessDate = getBusinessDateTime(instant).businessDate;
+    const week = getNextWeeklyBusinessFixture(instant);
+    const weekend = getNextWeekendBusinessDates(instant);
+
+    expect(week.deliveryDates[0] > currentBusinessDate).toBe(true);
+    expect(getBusinessWeekday(week.deliveryDates[0])).toBe(1);
+    expect(getNextBusinessDate(week.clock)).toBe(week.deliveryDates[0]);
+    expect(weekend.saturday > currentBusinessDate).toBe(true);
+    expect(getBusinessWeekday(weekend.saturday)).toBe(6);
+    expect(getBusinessWeekday(weekend.sunday)).toBe(0);
   });
 });

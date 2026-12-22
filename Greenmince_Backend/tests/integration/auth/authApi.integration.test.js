@@ -447,13 +447,32 @@ suite('customer email authentication API on isolated replica set', () => {
       context: 'customer',
     });
     expect(syntheticParent).toMatchObject({ synthetic: true });
-    expect(syntheticParent.userId).toBeUndefined();
+    expect(syntheticParent.userId).toBeNull();
     const syntheticOtp = await AuthChallenge.findOne({
       parentChallengeId: syntheticParent.challengeId,
       purpose: 'password_reset_otp',
     });
     expect(syntheticOtp).toMatchObject({ synthetic: true });
-    expect(syntheticOtp.userId).toBeUndefined();
+    expect(syntheticOtp.userId).toBeNull();
+    const ineligibleParent = await AuthChallenge.findOne({
+      challengeId: ineligible.body.data.recoveryChallengeId,
+      purpose: 'recovery_parent',
+      context: 'customer',
+    });
+    expect(ineligibleParent).toMatchObject({ synthetic: true, userId: null });
+    const ineligibleOtp = await AuthChallenge.findOne({
+      parentChallengeId: ineligibleParent.challengeId,
+      purpose: 'password_reset_otp',
+    });
+    expect(ineligibleOtp).toMatchObject({ synthetic: true, userId: null });
+    expect(
+      await AuthChallenge.countDocuments({
+        purpose: 'reset_authorization',
+        parentChallengeId: {
+          $in: [syntheticParent.challengeId, ineligibleParent.challengeId],
+        },
+      }),
+    ).toBe(0);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       expect((await requestRecovery('unknown@example.in')).status).toBe(202);
     }
