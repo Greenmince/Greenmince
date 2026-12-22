@@ -12,6 +12,7 @@ import AuthRateLimit from '../../../src/models/auth/AuthRateLimit.js';
 import AuthRefreshToken from '../../../src/models/auth/AuthRefreshToken.js';
 import AuthSession from '../../../src/models/auth/AuthSession.js';
 import PendingRegistration from '../../../src/models/auth/PendingRegistration.js';
+import { createProtectedDigest } from '../../../src/utils/auth/crypto.js';
 import { createEnabledAuthConfiguration } from '../../fixtures/auth/enabledConfiguration.js';
 import {
   assertRequiredAuthDatabase,
@@ -401,7 +402,8 @@ suite('customer email authentication API on isolated replica set', () => {
   });
 
   it('keeps known, unknown, and ineligible recovery responses neutral while issuing no usable unknown grant', async () => {
-    const { app, emails } = buildTestApp();
+    const recoveryNow = new Date();
+    const { app, emails } = buildTestApp(() => new Date(recoveryNow));
     await User.create({
       name: 'Eligible Customer',
       email: 'eligible@example.in',
@@ -477,6 +479,17 @@ suite('customer email authentication API on isolated replica set', () => {
       expect((await requestRecovery('unknown@example.in')).status).toBe(202);
     }
     expect((await requestRecovery('unknown@example.in')).status).toBe(429);
+    const unknownEmailDigest = createProtectedDigest({
+      secret: configuration.auth.rateLimitHmacKey,
+      purpose: 'auth-rate-limit-subject-v1',
+      fields: ['unknown@example.in'],
+    });
+    const unknownEmailCounter = await AuthRateLimit.findOne({
+      scope: 'email',
+      action: 'otp_send',
+      subjectDigest: unknownEmailDigest,
+    }).select('+subjectDigest');
+    expect(unknownEmailCounter.attemptCount).toBe(5);
     expect(emails).toHaveLength(1);
     const unauthorizedReset = await agent
       .post('/api/v1/auth/password/reset')
