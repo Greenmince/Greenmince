@@ -6,6 +6,7 @@ import SectionHeading from '../common/SectionHeading.jsx';
 import MealOfferingCard from '../meals/MealOfferingCard.jsx';
 import { formatBusinessDate } from '../../utils/businessDate.js';
 import { useGetNextDayMealMenuQuery } from '../../redux/api/schedulingApi.js';
+import { Link } from 'react-router';
 
 const mealPeriodOrder = ['breakfast', 'lunch', 'dinner'];
 const mealLabels = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner' };
@@ -36,6 +37,12 @@ export default function DailyMealsSection() {
         description="Explore the published meals and delivery details for each meal period."
         id="daily-meals-heading"
       />
+      <Link
+        to="/meals"
+        className="mb-5 inline-flex min-h-11 items-center rounded-lg border border-forest px-4 font-semibold text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+      >
+        Browse daily meals
+      </Link>
       {isLoading ? <LoadingSkeleton label="Loading the meal menu" count={3} /> : null}
       {!isLoading && isError ? (
         <QueryErrorState title="The meal menu could not load" error={error} onRetry={refetch} />

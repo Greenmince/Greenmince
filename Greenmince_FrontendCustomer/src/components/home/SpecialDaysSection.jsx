@@ -1,6 +1,7 @@
 import SpecialDayCard from '../specialDays/SpecialDayCard.jsx';
 import OfferCollectionSection from './OfferCollectionSection.jsx';
 import { useGetPublicSpecialDaysQuery } from '../../redux/api/specialDaysApi.js';
+import { Link } from 'react-router';
 
 export default function SpecialDaysSection() {
   const { data, isLoading, isError, error, refetch } = useGetPublicSpecialDaysQuery(undefined, {
@@ -23,8 +24,18 @@ export default function SpecialDaysSection() {
       emptyTitle="No Special Days are listed right now"
       emptyDescription="Published seasonal offerings will appear here when available."
     >
+      <Link
+        to="/special-days"
+        className="mb-5 inline-flex min-h-11 items-center rounded-lg border border-forest px-4 font-semibold text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+      >
+        Browse Special Days
+      </Link>
       {events.map((evaluation) => (
-        <SpecialDayCard key={evaluation.event.id} evaluation={evaluation} />
+        <SpecialDayCard
+          key={evaluation.event.id}
+          evaluation={evaluation}
+          detailTo={`/special-days/${evaluation.event.id}`}
+        />
       ))}
     </OfferCollectionSection>
   );

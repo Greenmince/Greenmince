@@ -2,10 +2,12 @@ import SafeFoodImage from '../common/SafeFoodImage.jsx';
 import StatusIndicator from '../common/StatusIndicator.jsx';
 import { formatBusinessDate } from '../../utils/businessDate.js';
 import { formatPaiseAsInr } from '../../utils/currency.js';
+import { Link } from 'react-router';
+import { formatDeliverySlot } from '../../utils/deliverySlots.js';
 
 const mealLabels = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner' };
 
-export default function WeeklyPackageCard({ evaluation }) {
+export default function WeeklyPackageCard({ evaluation, detailTo }) {
   const pkg = evaluation.package;
   const active = pkg.status === 'active' && pkg.available === true;
   const eligible = active && evaluation.packageEligible === true;
@@ -44,7 +46,7 @@ export default function WeeklyPackageCard({ evaluation }) {
         ) : null}
         <p className="mt-3 text-sm font-medium text-ink/75">
           {mealLabels[pkg.mealPeriod] || pkg.mealPeriod || 'Configured meal period'}
-          {evaluation.fixedSlot ? ` · ${evaluation.fixedSlot} delivery slot` : ''}
+          {evaluation.fixedSlot ? ` · ${formatDeliverySlot(evaluation.fixedSlot)}` : ''}
         </p>
         <p className="mt-2 text-xs leading-5 text-ink/65">
           {firstDate && lastDate
@@ -85,9 +87,17 @@ export default function WeeklyPackageCard({ evaluation }) {
           </ul>
         ) : null}
         <p className="mt-auto pt-4 text-xs text-ink/55">
-          Booking eligibility and price are supplied by Greenmince. Selection and ordering are
-          completed in a later step.
+          Booking eligibility and price are supplied by Greenmince. Cart integration is deferred to
+          Step 33.7.
         </p>
+        {detailTo ? (
+          <Link
+            className="mt-3 inline-flex min-h-11 items-center font-semibold text-forest underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+            to={detailTo}
+          >
+            View package schedule
+          </Link>
+        ) : null}
       </div>
     </article>
   );

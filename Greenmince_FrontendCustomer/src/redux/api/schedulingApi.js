@@ -7,7 +7,10 @@ export const schedulingApi = baseApi.injectEndpoints({
       keepUnusedDataFor: 0,
     }),
     getNextDayMealMenu: builder.query({
-      query: () => '/scheduling/menu',
+      query: (deliveryDate) => ({
+        url: '/scheduling/menu',
+        ...(deliveryDate ? { params: { deliveryDate } } : {}),
+      }),
       keepUnusedDataFor: 30,
     }),
   }),

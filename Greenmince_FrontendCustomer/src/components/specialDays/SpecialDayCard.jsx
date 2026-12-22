@@ -1,6 +1,8 @@
 import SafeFoodImage from '../common/SafeFoodImage.jsx';
 import StatusIndicator from '../common/StatusIndicator.jsx';
 import { formatBusinessDate } from '../../utils/businessDate.js';
+import { Link } from 'react-router';
+import { formatPaiseAsInr } from '../../utils/currency.js';
 
 function offeringLabel(offering) {
   const productName = offering.product?.name || 'Offering details unavailable';
@@ -9,10 +11,11 @@ function offeringLabel(offering) {
     .filter(Boolean)
     .join(' · ');
   const available = offering.orderable === true ? ' · eligible' : '';
-  return `${productName}${variantDetails ? ` — ${variantDetails}` : ''}${available}`;
+  const price = formatPaiseAsInr(variant?.pricePaise) ?? 'Price unavailable';
+  return `${productName}${variantDetails ? ` — ${variantDetails}` : ''} · ${price}${available}`;
 }
 
-export default function SpecialDayCard({ evaluation }) {
+export default function SpecialDayCard({ evaluation, detailTo }) {
   const event = evaluation.event;
   const offerings = Array.isArray(evaluation.offerings) ? evaluation.offerings : [];
   const dates = Array.isArray(event.deliveryDates) ? event.deliveryDates : [];
@@ -98,9 +101,17 @@ export default function SpecialDayCard({ evaluation }) {
           </div>
         ) : null}
         <p className="mt-auto pt-4 text-xs text-ink/55">
-          Dates and availability are supplied by Greenmince. Event discovery and ordering are
-          completed in a later step.
+          Dates and availability are supplied by Greenmince. Cart integration is deferred to Step
+          33.7.
         </p>
+        {detailTo ? (
+          <Link
+            className="mt-3 inline-flex min-h-11 items-center font-semibold text-forest underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+            to={detailTo}
+          >
+            View event details
+          </Link>
+        ) : null}
       </div>
     </article>
   );

@@ -16,6 +16,41 @@ const ResetPasswordPage = lazy(() => import('../pages/auth/ResetPasswordPage.jsx
 const CustomerAreaPage = lazy(() => import('../pages/account/CustomerAreaPage.jsx'));
 const ShopPage = lazy(() => import('../pages/shop/ShopPage.jsx'));
 const ProductDetailsPage = lazy(() => import('../pages/shop/ProductDetailsPage.jsx'));
+const DailyMealsPage = lazy(() =>
+  import('../pages/discovery/DiscoveryPages.jsx').then((module) => ({
+    default: module.DailyMealsPage,
+  })),
+);
+const WeeklyPackagesPage = lazy(() =>
+  import('../pages/discovery/DiscoveryPages.jsx').then((module) => ({
+    default: module.WeeklyPackagesPage,
+  })),
+);
+const WeeklyPackageDetailsPage = lazy(() =>
+  import('../pages/discovery/DiscoveryPages.jsx').then((module) => ({
+    default: module.WeeklyPackageDetailsPage,
+  })),
+);
+const ComboOffersPage = lazy(() =>
+  import('../pages/discovery/DiscoveryPages.jsx').then((module) => ({
+    default: module.ComboOffersPage,
+  })),
+);
+const ComboOfferDetailsPage = lazy(() =>
+  import('../pages/discovery/DiscoveryPages.jsx').then((module) => ({
+    default: module.ComboOfferDetailsPage,
+  })),
+);
+const SpecialDaysPage = lazy(() =>
+  import('../pages/discovery/DiscoveryPages.jsx').then((module) => ({
+    default: module.SpecialDaysPage,
+  })),
+);
+const SpecialDayDetailsPage = lazy(() =>
+  import('../pages/discovery/DiscoveryPages.jsx').then((module) => ({
+    default: module.SpecialDayDetailsPage,
+  })),
+);
 
 export default function AppRoutes() {
   return (
@@ -27,6 +62,13 @@ export default function AppRoutes() {
             <Route path="shop" element={<ShopPage />} />
             <Route path="categories/:slug" element={<ShopPage />} />
             <Route path="products/:slug" element={<ProductDetailsPage />} />
+            <Route path="meals" element={<DailyMealsPage />} />
+            <Route path="weekly-packages" element={<WeeklyPackagesPage />} />
+            <Route path="weekly-packages/:packageId" element={<WeeklyPackageDetailsPage />} />
+            <Route path="combo-offers" element={<ComboOffersPage />} />
+            <Route path="combo-offers/:comboId" element={<ComboOfferDetailsPage />} />
+            <Route path="special-days" element={<SpecialDaysPage />} />
+            <Route path="special-days/:specialDayId" element={<SpecialDayDetailsPage />} />
             <Route element={<GuestRoute />}>
               <Route path="account/login" element={<SignInPage />} />
               <Route path="account/register" element={<RegisterPage />} />

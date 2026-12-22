@@ -6,8 +6,23 @@ export const weeklyPackagesApi = baseApi.injectEndpoints({
       query: () => '/weekly-packages/',
       keepUnusedDataFor: 60,
     }),
+    getPublicWeeklyPackage: builder.query({
+      query: (packageId) => `/weekly-packages/${packageId}`,
+      keepUnusedDataFor: 30,
+    }),
+    checkWeeklyPackageEligibility: builder.mutation({
+      query: ({ packageId, ...body }) => ({
+        url: `/weekly-packages/${packageId}/eligibility`,
+        method: 'POST',
+        body,
+      }),
+    }),
   }),
   overrideExisting: false,
 });
 
-export const { useGetPublicWeeklyPackagesQuery } = weeklyPackagesApi;
+export const {
+  useGetPublicWeeklyPackagesQuery,
+  useGetPublicWeeklyPackageQuery,
+  useCheckWeeklyPackageEligibilityMutation,
+} = weeklyPackagesApi;

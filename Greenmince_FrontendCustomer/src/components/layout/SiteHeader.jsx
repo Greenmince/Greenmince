@@ -16,10 +16,10 @@ import greenminceLogo from '../../assets/brand/greenmince-logo-optimized.webp';
 
 const discoveryLinks = [
   ['Shop', '/shop', Store],
-  ['Daily meals', '/#daily-meals', CookingPot],
-  ['Weekly packages', '/#weekly-packages', CalendarDays],
-  ['Combo offers', '/#combo-offers', Gift],
-  ['Special Days', '/#special-days', Sparkles],
+  ['Daily meals', '/meals', CookingPot],
+  ['Weekly packages', '/weekly-packages', CalendarDays],
+  ['Combo offers', '/combo-offers', Gift],
+  ['Special Days', '/special-days', Sparkles],
 ];
 
 export default function SiteHeader() {

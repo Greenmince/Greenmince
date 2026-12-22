@@ -2,6 +2,8 @@ import SafeFoodImage from '../common/SafeFoodImage.jsx';
 import StatusIndicator from '../common/StatusIndicator.jsx';
 import { formatBusinessDate } from '../../utils/businessDate.js';
 import { formatPaiseAsInr } from '../../utils/currency.js';
+import { Link } from 'react-router';
+import { formatDeliverySlotWindow } from '../../utils/deliverySlots.js';
 
 function componentLabel(component) {
   const productName = component.product?.name || 'Product details unavailable';
@@ -12,13 +14,13 @@ function componentLabel(component) {
   return `${productName}${variantDetails ? ` — ${variantDetails}` : ''}`;
 }
 
-export default function ComboOfferCard({ evaluation }) {
+export default function ComboOfferCard({ evaluation, detailTo }) {
   const combo = evaluation.combo;
   const components = Array.isArray(evaluation.components) ? evaluation.components : [];
   const slots = Array.isArray(evaluation.eligibleSlots) ? evaluation.eligibleSlots : [];
   const visibleComponents = components.slice(0, 3);
   const additionalComponents = components.slice(3);
-
+  const slotWindows = evaluation.deliveryWindows || {};
   return (
     <article className="flex h-full min-w-0 flex-col overflow-hidden rounded-[14px] border border-line bg-surface p-3">
       <SafeFoodImage
@@ -86,14 +88,24 @@ export default function ComboOfferCard({ evaluation }) {
           </p>
           <p>
             {slots.length
-              ? `Eligible delivery slots: ${slots.join(', ')}`
+              ? `Eligible delivery slots: ${slots
+                  .map((slotId) => formatDeliverySlotWindow(slotId, slotWindows[slotId]))
+                  .join(', ')}`
               : 'No eligible delivery slots were returned.'}
           </p>
         </div>
         <p className="mt-3 text-xs text-ink/55">
-          Combo price and eligibility are supplied by Greenmince. Selection and ordering are
-          completed in a later step.
+          Combo price and eligibility are supplied by Greenmince. Cart integration is deferred to
+          Step 33.7.
         </p>
+        {detailTo ? (
+          <Link
+            className="mt-3 inline-flex min-h-11 items-center font-semibold text-forest underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+            to={detailTo}
+          >
+            View combo details
+          </Link>
+        ) : null}
       </div>
     </article>
   );

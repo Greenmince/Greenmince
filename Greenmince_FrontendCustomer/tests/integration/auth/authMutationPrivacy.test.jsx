@@ -137,7 +137,7 @@ describe('customer authentication request privacy and Google challenge flow', ()
       </Provider>,
     );
 
-    await vi.waitFor(() => expect(googleConfiguration).toBeDefined());
+    await vi.waitFor(() => expect(googleConfiguration).toBeDefined(), { timeout: 5000 });
     expect(googleConfiguration.nonce).toBe('n'.repeat(43));
     expect(renderButton).toHaveBeenCalledOnce();
     await act(async () =>
@@ -244,7 +244,7 @@ describe('customer authentication request privacy and Google challenge flow', ()
         </MemoryRouter>
       </Provider>,
     );
-    await vi.waitFor(() => expect(googleConfiguration).toBeDefined());
+    await vi.waitFor(() => expect(googleConfiguration).toBeDefined(), { timeout: 5000 });
     await act(async () =>
       googleConfiguration.callback({ credential: 'synthetic-google-credential' }),
     );

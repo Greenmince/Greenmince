@@ -376,10 +376,12 @@ describe('backend-integrated customer homepage', () => {
     expect(
       screen.getByText((content, element) => element.tagName === 'LI' && content.includes('Rice')),
     ).toBeInTheDocument();
-    expect(screen.getByText('Eligible delivery slots: noon')).toBeInTheDocument();
+    expect(screen.getByText(/Noon \(12:00 PM .* 2:00 PM IST\)/)).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Seasonal day' })).toBeInTheDocument();
     expect(screen.getByText('Eligible for returned date')).toBeInTheDocument();
-    expect(screen.getByText('Seasonal fruit box — Small box · eligible')).toBeInTheDocument();
+    expect(
+      screen.getByText('Seasonal fruit box — Small box · Price unavailable · eligible'),
+    ).toBeInTheDocument();
     expect(screen.getByText('4 Jan 2030')).toBeInTheDocument();
   });
 

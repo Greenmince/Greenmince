@@ -46,7 +46,7 @@ describe('responsive customer header navigation', () => {
     const mobileNavigation = screen.getByRole('navigation', { name: 'Mobile navigation' });
     expect(within(mobileNavigation).getByRole('link', { name: /Daily meals/ })).toHaveAttribute(
       'href',
-      '/#daily-meals',
+      '/meals',
     );
   });
 
@@ -72,7 +72,7 @@ describe('responsive customer header navigation', () => {
     const mobileNavigation = screen.getByRole('navigation', { name: 'Mobile navigation' });
     await user.click(within(mobileNavigation).getByRole('link', { name: /Weekly packages/ }));
 
-    expect(screen.getByLabelText('Current location')).toHaveTextContent('/#weekly-packages');
+    expect(screen.getByLabelText('Current location')).toHaveTextContent('/weekly-packages');
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger).toHaveFocus();
   });

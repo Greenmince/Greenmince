@@ -2,6 +2,7 @@ import SafeFoodImage from '../common/SafeFoodImage.jsx';
 import StatusIndicator from '../common/StatusIndicator.jsx';
 import { formatPaiseAsInr } from '../../utils/currency.js';
 import { formatBusinessDate } from '../../utils/businessDate.js';
+import { formatDeliverySlotWindow } from '../../utils/deliverySlots.js';
 
 const dietaryLabels = {
   vegetarian: 'Vegetarian',
@@ -15,6 +16,17 @@ export default function MealOfferingCard({ period, deliveryDate, offering }) {
   const { product, variant, availability } = offering;
   const image = Array.isArray(product.images) ? product.images[0] : null;
   const eligible = availability?.eligible === true;
+  const eligibleSlots = Array.isArray(availability?.currentlyEligibleSlots)
+    ? availability.currentlyEligibleSlots
+    : [];
+  const orderingClosesAt = availability?.orderingWindow?.closesAt;
+  const closingLabel = orderingClosesAt
+    ? new Intl.DateTimeFormat('en-IN', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone: 'Asia/Kolkata',
+      }).format(new Date(orderingClosesAt))
+    : null;
 
   return (
     <article className="flex h-full min-w-0 flex-col rounded-[14px] border border-line bg-surface p-3">
@@ -62,7 +74,21 @@ export default function MealOfferingCard({ period, deliveryDate, offering }) {
             ? `Schedule date: ${formatBusinessDate(deliveryDate)}`
             : 'Schedule date supplied by Greenmince'}
         </p>
-        <p className="mt-2 text-xs text-ink/55">Ordering is completed in a later step.</p>
+        <div className="mt-2 grid gap-1 text-xs text-ink/60">
+          {eligibleSlots.length ? (
+            <ul aria-label="Eligible delivery slots" className="grid gap-1">
+              {eligibleSlots.map((slotId) => (
+                <li key={slotId}>
+                  {formatDeliverySlotWindow(slotId, availability?.deliverySlotWindows?.[slotId])}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {closingLabel ? <p>Backend ordering window closes: {closingLabel} IST</p> : null}
+        </div>
+        <p className="mt-2 text-xs text-ink/55">
+          No purchase action is available yet. Cart integration is deferred to Step 33.7.
+        </p>
       </div>
     </article>
   );
