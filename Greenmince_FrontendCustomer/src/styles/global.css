@@ -118,6 +118,21 @@ summary:focus-visible {
   background: #1b3a27;
 }
 
+.button-primary:disabled,
+.button-secondary:disabled {
+  cursor: wait;
+  opacity: 0.68;
+  transition: none;
+}
+
+.button-primary:disabled:hover {
+  background: var(--color-brand);
+}
+
+.button-secondary:disabled:hover {
+  background: var(--color-surface);
+}
+
 .button-secondary {
   border: 1px solid var(--color-border);
   background: var(--color-surface);

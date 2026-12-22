@@ -13,6 +13,7 @@ import {
 import { passwordReauthenticationSchema } from '../../../src/validations/auth/reauthentication.validation.js';
 import { logoutSchema, refreshSchema } from '../../../src/validations/auth/session.validation.js';
 import {
+  adminRegistrationSchema,
   adminLoginSchema,
   adminPasswordResetVerificationSchema,
   adminPasswordResetSchema,
@@ -23,7 +24,7 @@ describe('strict authentication request validation', () => {
     name: ' Asha Nair ',
     email: 'Asha+shop@example.in',
     mobile: '09876543210',
-    password: 'Long enough password',
+    password: 'Aa1!bcde',
   };
   it('normalizes identity values without provider alias collapsing', () => {
     expect(registrationSchema.parse(validRegistration)).toMatchObject({
@@ -80,7 +81,7 @@ describe('strict authentication request validation', () => {
     ).toBe(false);
   });
   it('validates finalized password and recent reauthentication contracts strictly', () => {
-    const validNewPassword = 'A valid long new password';
+    const validNewPassword = 'Aa1!bcde';
     expect(passwordResetSchema.safeParse({ newPassword: validNewPassword }).success).toBe(true);
     expect(passwordSetSchema.safeParse({ newPassword: validNewPassword }).success).toBe(true);
     expect(passwordChangeSchema.safeParse({ newPassword: validNewPassword }).success).toBe(true);
@@ -133,6 +134,40 @@ describe('strict authentication request validation', () => {
     );
     expect(adminPasswordResetSchema.safeParse({ ...reset, recoveryCode: 'secret' }).success).toBe(
       false,
+    );
+  });
+  it('enforces customer composition and Unicode/byte boundaries across new-password schemas', () => {
+    const valid = 'Aa1!bcde';
+    expect(registrationSchema.safeParse({ ...validRegistration, password: valid }).success).toBe(
+      true,
+    );
+    for (const invalid of ['Aa1!bcd', 'aa1!bcde', 'AA1!BCDE', 'Aa!!bcde', 'Aa1 bcde']) {
+      expect(
+        registrationSchema.safeParse({ ...validRegistration, password: invalid }).success,
+      ).toBe(false);
+    }
+    const unicode = 'Äß١€abc1';
+    expect(registrationSchema.safeParse({ ...validRegistration, password: unicode }).success).toBe(
+      true,
+    );
+    const exactly72Bytes = `Aa1!${'é'.repeat(34)}`;
+    expect(Buffer.byteLength(exactly72Bytes, 'utf8')).toBe(72);
+    expect(passwordResetSchema.safeParse({ newPassword: exactly72Bytes }).success).toBe(true);
+    expect(passwordResetSchema.safeParse({ newPassword: `${exactly72Bytes}a` }).success).toBe(
+      false,
+    );
+    expect(passwordChangeSchema.safeParse({ newPassword: ' Aa1!bcde ' }).success).toBe(true);
+  });
+  it('preserves the administrator 15-character policy without customer composition rules', () => {
+    const adminPassword = 'abcdefghijklmnop';
+    expect(adminPassword.length).toBeGreaterThanOrEqual(15);
+    const input = { name: 'Admin User', email: 'admin@example.test', password: adminPassword };
+    expect(adminRegistrationSchema.safeParse(input).success).toBe(true);
+    expect(
+      adminRegistrationSchema.safeParse({ ...input, password: 'abcdefghijklmn' }).success,
+    ).toBe(false);
+    expect(adminRegistrationSchema.safeParse({ ...input, password: 'A'.repeat(15) }).success).toBe(
+      true,
     );
   });
 });

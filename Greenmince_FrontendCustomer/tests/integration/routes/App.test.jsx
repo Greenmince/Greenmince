@@ -36,10 +36,10 @@ describe('application routes', () => {
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
   });
 
-  it('redirects unauthenticated customers away from a protected route', () => {
+  it('redirects unauthenticated customers away from a protected route', async () => {
     store.dispatch(sessionUnauthenticated());
     renderAt('/account/private');
-    expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeInTheDocument();
   });
 
   it('shows a safe fallback when a route rendering error is caught', () => {

@@ -156,12 +156,165 @@ describe('validateEnvironment', () => {
     const environment = { NODE_ENV: 'test', PORT: '4321' };
     const missingEnvPath = fileURLToPath(new URL('../../.env.unit-test-missing', import.meta.url));
 
-    expect(loadEnvironment({ environment, path: missingEnvPath })).toMatchObject({
-      ...defaults,
-      NODE_ENV: 'test',
-      PORT: 4321,
-    });
+    expect(loadEnvironment({ environment, path: missingEnvPath })).toBe(environment);
     expect(environment).toEqual({ NODE_ENV: 'test', PORT: '4321' });
+  });
+
+  it('preserves complete synthetic auth input until one final startup validation', () => {
+    const keys = [
+      Buffer.alloc(64, 1).toString('base64url'),
+      Buffer.alloc(32, 2).toString('base64url'),
+      Buffer.alloc(32, 3).toString('base64url'),
+      Buffer.alloc(32, 4).toString('base64url'),
+      Buffer.alloc(32, 5).toString('base64url'),
+    ];
+    const environment = {
+      NODE_ENV: 'development',
+      PORT: '5000',
+      MONGODB_URI: 'mongodb://synthetic.invalid:27017/greenmince-test',
+      CORS_ORIGINS: 'http://localhost:5173',
+      AUTH_ENABLED: 'true',
+      AUTH_JWT_ALGORITHM: 'HS256',
+      AUTH_JWT_KEY_ID: 'current',
+      AUTH_JWT_SECRET: keys[0],
+      AUTH_JWT_ISSUER: 'greenmince-api',
+      AUTH_CUSTOMER_AUDIENCE: 'greenmince-customer',
+      AUTH_ADMIN_AUDIENCE: 'greenmince-admin',
+      AUTH_CUSTOMER_SESSION_MAX_AGE_SECONDS: '2592000',
+      AUTH_ADMIN_SESSION_MAX_AGE_SECONDS: '86400',
+      AUTH_ACCESS_TOKEN_TTL_SECONDS: '900',
+      AUTH_PREAUTH_TTL_SECONDS: '1800',
+      AUTH_OTP_TTL_SECONDS: '300',
+      AUTH_OTP_HMAC_KEY: keys[1],
+      AUTH_REFRESH_TOKEN_HMAC_KEY: keys[2],
+      AUTH_CSRF_SECRET: keys[3],
+      AUTH_RATE_LIMIT_HMAC_KEY: keys[4],
+      AUTH_BCRYPT_COST: '12',
+      AUTH_COOKIE_SECURE: 'false',
+      SMTP_HOST: 'smtp.gmail.com',
+      SMTP_PORT: '465',
+      SMTP_SECURE: 'true',
+      SMTP_USER: 'synthetic@gmail.test',
+      SMTP_PASSWORD: 'synthetic-app-password',
+      AUTH_EMAIL_FROM: 'synthetic@gmail.test',
+      AUTH_GOOGLE_ENABLED: 'true',
+      AUTH_GOOGLE_CLIENT_IDS: 'synthetic-client.apps.googleusercontent.test',
+      AUTH_GOOGLE_TRUSTED_WORKSPACE_DOMAINS: '',
+      ADMIN_ALLOWED_EMAILS: '',
+    };
+    const missingEnvPath = fileURLToPath(new URL('../../.env.unit-test-missing', import.meta.url));
+    const prematurelyParsed = validateEnvironment(environment);
+    expect(() => validateStartupEnvironment(prematurelyParsed)).toThrow(
+      expect.objectContaining({
+        invalidVariables: expect.arrayContaining([
+          'AUTH_JWT_SECRET',
+          'AUTH_JWT_KEY_ID',
+          'AUTH_JWT_ISSUER',
+          'AUTH_CUSTOMER_AUDIENCE',
+          'AUTH_ADMIN_AUDIENCE',
+          'AUTH_OTP_HMAC_KEY',
+          'AUTH_REFRESH_TOKEN_HMAC_KEY',
+          'AUTH_CSRF_SECRET',
+          'AUTH_RATE_LIMIT_HMAC_KEY',
+          'SMTP_HOST',
+          'SMTP_PORT',
+          'SMTP_USER',
+          'SMTP_PASSWORD',
+          'AUTH_EMAIL_FROM',
+        ]),
+      }),
+    );
+    const loadedInput = loadEnvironment({ environment, path: missingEnvPath });
+    const configuration = validateStartupEnvironment(loadedInput);
+
+    expect(configuration).toMatchObject({
+      AUTH_ENABLED: true,
+      PORT: 5000,
+      CORS_ORIGINS: ['http://localhost:5173'],
+      auth: {
+        enabled: true,
+        algorithm: 'HS256',
+        jwtIssuer: 'greenmince-api',
+        customerAudience: 'greenmince-customer',
+        adminAudience: 'greenmince-admin',
+        smtp: { host: 'smtp.gmail.com', port: 465, secure: true },
+        google: {
+          enabled: true,
+          clientIds: ['synthetic-client.apps.googleusercontent.test'],
+          trustedWorkspaceDomains: [],
+        },
+        adminAllowedEmails: [],
+      },
+    });
+    expect(configuration.auth.jwtSecret).toHaveLength(64);
+    expect(configuration).not.toHaveProperty('AUTH_JWT_SECRET');
+    expect(configuration).not.toHaveProperty('SMTP_PASSWORD');
+
+    const googleDisabledEnvironment = {
+      ...environment,
+      AUTH_GOOGLE_ENABLED: 'false',
+      AUTH_GOOGLE_CLIENT_IDS: '',
+    };
+    expect(validateStartupEnvironment(googleDisabledEnvironment).auth.google).toEqual({
+      enabled: false,
+      clientIds: [],
+      trustedWorkspaceDomains: [],
+    });
+  });
+
+  it('fails closed through startup validation for missing, malformed, duplicate and insecure auth settings', () => {
+    const keys = Array.from({ length: 5 }, (_, index) =>
+      Buffer.alloc(32, index + 11).toString('base64url'),
+    );
+    const base = {
+      NODE_ENV: 'development',
+      MONGODB_URI: 'mongodb://synthetic.invalid:27017/greenmince-test',
+      AUTH_ENABLED: 'true',
+      AUTH_JWT_SECRET: keys[0],
+      AUTH_JWT_KEY_ID: 'current',
+      AUTH_JWT_ISSUER: 'greenmince-api',
+      AUTH_CUSTOMER_AUDIENCE: 'greenmince-customer',
+      AUTH_ADMIN_AUDIENCE: 'greenmince-admin',
+      AUTH_OTP_HMAC_KEY: keys[1],
+      AUTH_REFRESH_TOKEN_HMAC_KEY: keys[2],
+      AUTH_CSRF_SECRET: keys[3],
+      AUTH_RATE_LIMIT_HMAC_KEY: keys[4],
+      SMTP_HOST: 'smtp.gmail.com',
+      SMTP_PORT: '465',
+      SMTP_SECURE: 'true',
+      SMTP_USER: 'synthetic@gmail.test',
+      SMTP_PASSWORD: 'synthetic-password',
+      AUTH_EMAIL_FROM: 'synthetic@gmail.test',
+    };
+    const missing = { ...base };
+    delete missing.SMTP_PASSWORD;
+    expect(() => validateStartupEnvironment(missing)).toThrow(
+      expect.objectContaining({ invalidVariables: expect.arrayContaining(['SMTP_PASSWORD']) }),
+    );
+    const invalidKey = { ...base, AUTH_CSRF_SECRET: 'malformed-synthetic-key' };
+    try {
+      validateStartupEnvironment(invalidKey);
+      throw new Error('Expected invalid synthetic key to fail startup validation.');
+    } catch (error) {
+      expect(error).toBeInstanceOf(EnvironmentValidationError);
+      expect(error.invalidVariables).toContain('AUTH_CSRF_SECRET');
+      expect(error.message).not.toContain(invalidKey.AUTH_CSRF_SECRET);
+    }
+    const duplicateKey = { ...base, AUTH_CSRF_SECRET: base.AUTH_OTP_HMAC_KEY };
+    expect(() => validateStartupEnvironment(duplicateKey)).toThrow(
+      expect.objectContaining({ invalidVariables: expect.arrayContaining(['AUTH_CSRF_SECRET']) }),
+    );
+    const insecureProduction = {
+      ...base,
+      NODE_ENV: 'production',
+      AUTH_COOKIE_SECURE: 'false',
+    };
+    expect(() => validateStartupEnvironment(insecureProduction)).toThrow(
+      expect.objectContaining({ invalidVariables: expect.arrayContaining(['AUTH_COOKIE_SECURE']) }),
+    );
+    expect(validateStartupEnvironment({ MONGODB_URI: base.MONGODB_URI }).auth).toEqual({
+      enabled: false,
+    });
   });
 
   it('does not expose supplied values in validation errors', () => {

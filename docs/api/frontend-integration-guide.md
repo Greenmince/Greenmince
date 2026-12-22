@@ -17,6 +17,8 @@ Browser authentication is cookie based. Access, refresh and pre-authentication c
 5. **Refresh:** access expiry is reported as an authentication error. Refresh is performed through `POST /api/v1/auth/refresh` or `/api/v1/admin/auth/refresh`, with cookies and CSRF. The server rotates refresh credentials and does not extend the absolute session deadline. Coordinate a **single-flight refresh** in the API client so concurrent 401 responses do not race to consume one refresh token. Retry a failed safe read at most once after a successful refresh. Never automatically replay a mutation unless the specific operation's idempotency contract makes replay safe and the same key is retained.
 6. **Logout/revocation:** use the context's logout endpoint with CSRF. Logout-all revokes the account's sessions. A refresh failure, revoked session, or authentication-context error should clear frontend in-memory auth state and return to login; do not create an infinite refresh loop.
 
+Successful customer password reset clears the reset grant and customer authentication cookies, including the prior preauthentication cookie. In a client-side application, invalidate any cached preauthentication CSRF token and obtain a fresh `GET /api/v1/auth/csrf?context=preauth` response before enabling the return-to-sign-in action. `AUTH_CONTEXT_INVALID` (401) means the preauthentication context is missing, invalid or expired; it is distinct from `AUTHENTICATION_FAILED` (401), which may represent invalid login credentials. Do not retry the reset mutation as part of this context bootstrap.
+
 The backend enforces cookie attributes, context separation, Origin checks, CSRF checks, rotation and persisted revocation. Real browser behavior, cross-origin deployment, Cloudflare Access and proxy behavior still require controlled browser/staging verification. Cloudflare Access is an additional administrator deployment boundary; this backend specification does not prove it is deployed.
 
 ## Customer workflows
@@ -24,6 +26,8 @@ The backend enforces cookie attributes, context separation, Origin checks, CSRF 
 ### Registration and account
 
 Acquire pre-auth CSRF, then use `POST /api/v1/auth/register`, `/register/verify` and `/register/resend` with the documented challenge data. Login uses `/login`; recovery uses `/password/forgot`, `/password/reset/resend`, `/password/reset/verify`, and `/password/reset`. Account operations are under `/api/v1/users/me`; profile edits use `PATCH`. Google sign-in uses `/google/challenge` and `/google`, with email verification and explicit link/reauth routes as applicable. See `src/routes/auth/auth.routes.js` and `src/validations/auth/` for exact input shapes and field constraints.
+
+Customer new passwords (registration, reset, change and set) require at least eight Unicode code points, maximum 72 UTF-8 bytes, one Unicode uppercase letter (`Lu`), one lowercase letter (`Ll`), one decimal digit (`Nd`), and one punctuation/symbol character (`P`/`S`). Whitespace does not meet the special-character requirement. Passwords are not trimmed or normalized. Existing password login and password reauthentication do not apply this new-password policy. Administrator new passwords retain the 15-code-point minimum without composition rules.
 
 ### Browse and build a cart
 

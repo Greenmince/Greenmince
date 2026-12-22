@@ -41,6 +41,41 @@ describe('authentication configuration boundary', () => {
     expect(config.adminSessionMaxAgeSeconds).toBe(86400);
     expect(config.jwtSecret).toBeInstanceOf(Buffer);
   });
+  it('accepts the recommended development settings with Gmail implicit TLS and empty optional lists', () => {
+    const environment = makeEnvironment();
+    Object.assign(environment, {
+      NODE_ENV: 'development',
+      AUTH_ENABLED: 'true',
+      AUTH_JWT_ALGORITHM: 'HS256',
+      AUTH_JWT_KEY_ID: 'local-current',
+      AUTH_JWT_ISSUER: 'greenmince-api',
+      AUTH_CUSTOMER_AUDIENCE: 'greenmince-customer',
+      AUTH_ADMIN_AUDIENCE: 'greenmince-admin',
+      AUTH_CUSTOMER_SESSION_MAX_AGE_SECONDS: '2592000',
+      AUTH_ADMIN_SESSION_MAX_AGE_SECONDS: '86400',
+      AUTH_ACCESS_TOKEN_TTL_SECONDS: '900',
+      AUTH_PREAUTH_TTL_SECONDS: '1800',
+      AUTH_OTP_TTL_SECONDS: '300',
+      AUTH_BCRYPT_COST: '12',
+      AUTH_COOKIE_SECURE: 'false',
+      SMTP_HOST: 'smtp.gmail.com',
+      SMTP_PORT: '465',
+      SMTP_SECURE: 'true',
+      SMTP_USER: 'synthetic@gmail.test',
+      SMTP_PASSWORD: 'synthetic-app-password',
+      AUTH_EMAIL_FROM: 'synthetic@gmail.test',
+      AUTH_GOOGLE_ENABLED: 'true',
+      AUTH_GOOGLE_CLIENT_IDS: 'synthetic-web-client.apps.googleusercontent.test',
+      AUTH_GOOGLE_TRUSTED_WORKSPACE_DOMAINS: '',
+      ADMIN_ALLOWED_EMAILS: '',
+    });
+
+    const config = validateAuthConfiguration(environment);
+    expect(config.smtp).toMatchObject({ port: 465, secure: true });
+    expect(config.google.clientIds).toEqual(['synthetic-web-client.apps.googleusercontent.test']);
+    expect(config.google.trustedWorkspaceDomains).toEqual([]);
+    expect(config.adminAllowedEmails).toEqual([]);
+  });
   it('rejects incomplete and reused key configuration without exposing values', () => {
     expect(() => validateAuthConfiguration({ AUTH_ENABLED: true })).toThrow(AuthConfigurationError);
     const env = makeEnvironment();

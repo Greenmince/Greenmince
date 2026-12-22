@@ -12286,6 +12286,7 @@
       },
       "ErrorEnvelope": {
         "type": "object",
+        "description": "Stable error code and safe message. AUTH_CONTEXT_INVALID (401) indicates a missing, invalid or expired preauthentication context and is distinct from AUTHENTICATION_FAILED (401) returned for invalid authentication proof.",
         "required": ["success", "message", "code"],
         "properties": {
           "success": {
@@ -14832,7 +14833,9 @@
             "maxLength": 16
           },
           "password": {
-            "type": "string"
+            "type": "string",
+            "minLength": 8,
+            "description": "New customer password: at least 8 Unicode code points; includes at least one Unicode uppercase letter, lowercase letter, decimal digit, and punctuation or symbol; maximum 72 UTF-8 bytes. Password is not trimmed or normalized."
           }
         },
         "required": ["name", "email", "mobile", "password"],
@@ -14881,7 +14884,8 @@
           "password": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 1024
+            "maxLength": 1024,
+            "description": "Existing password verification. New-password minimum and composition rules do not apply; backend still enforces the 72 UTF-8 byte bcrypt limit."
           }
         },
         "required": ["email", "password"],
@@ -14935,7 +14939,9 @@
         "type": "object",
         "properties": {
           "newPassword": {
-            "type": "string"
+            "type": "string",
+            "minLength": 8,
+            "description": "New customer password: at least 8 Unicode code points; includes at least one Unicode uppercase letter, lowercase letter, decimal digit, and punctuation or symbol; maximum 72 UTF-8 bytes. Password is not trimmed or normalized."
           }
         },
         "required": ["newPassword"],
@@ -14947,7 +14953,8 @@
           "password": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 1024
+            "maxLength": 1024,
+            "description": "Existing password verification. New-password minimum and composition rules do not apply; backend still enforces the 72 UTF-8 byte bcrypt limit."
           },
           "operation": {
             "type": "string",
@@ -14966,7 +14973,9 @@
         "type": "object",
         "properties": {
           "newPassword": {
-            "type": "string"
+            "type": "string",
+            "minLength": 8,
+            "description": "New customer password: at least 8 Unicode code points; includes at least one Unicode uppercase letter, lowercase letter, decimal digit, and punctuation or symbol; maximum 72 UTF-8 bytes. Password is not trimmed or normalized."
           }
         },
         "required": ["newPassword"],
@@ -14976,7 +14985,9 @@
         "type": "object",
         "properties": {
           "newPassword": {
-            "type": "string"
+            "type": "string",
+            "minLength": 8,
+            "description": "New customer password: at least 8 Unicode code points; includes at least one Unicode uppercase letter, lowercase letter, decimal digit, and punctuation or symbol; maximum 72 UTF-8 bytes. Password is not trimmed or normalized."
           }
         },
         "required": ["newPassword"],

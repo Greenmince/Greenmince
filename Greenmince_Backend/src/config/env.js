@@ -190,5 +190,7 @@ export function loadEnvironment({ environment = process.env, path = envFilePath 
     throw new Error('Unable to load the backend environment file.');
   }
 
-  return validateEnvironment(environment);
+  // Return the complete input only to the startup validation boundary. Parsing it
+  // here would strip authentication and SMTP keys before validateStartupEnvironment.
+  return environment;
 }

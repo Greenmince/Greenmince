@@ -39,13 +39,22 @@ export const newPasswordSchema = z
   .string()
   .refine(
     isNewPasswordValid,
-    'Password must contain at least 15 Unicode code points and no more than 72 UTF-8 bytes.',
+    'Password must contain at least 8 characters, include uppercase and lowercase letters, a number and a special character, and be no more than 72 UTF-8 bytes.',
   );
 export const existingPasswordSchema = z
   .string()
   .min(1)
   .max(1024)
   .refine(isPasswordHashInputWithinBcryptLimit, 'Password exceeds the supported input length.');
+export const adminNewPasswordSchema = z
+  .string()
+  .refine(
+    (password) =>
+      typeof password === 'string' &&
+      Array.from(password).length >= AUTH_POLICY.ADMIN_PASSWORD_MIN_CODE_POINTS &&
+      getPasswordUtf8ByteLength(password) <= AUTH_POLICY.PASSWORD_MAX_UTF8_BYTES,
+    'Administrator passwords must contain at least 15 characters and be no more than 72 UTF-8 bytes.',
+  );
 export const otpSchema = z.string().regex(new RegExp(`^\\d{${AUTH_POLICY.OTP_LENGTH}}$`));
 export const challengeIdSchema = z
   .string()

@@ -1,22 +1,41 @@
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router';
 import CustomerLayout from '../layouts/CustomerLayout.jsx';
 import HomePage from '../pages/home/HomePage.jsx';
-import SignInPage from '../pages/auth/SignInPage.jsx';
-import CustomerAreaPage from '../pages/account/CustomerAreaPage.jsx';
 import NotFoundPage from '../pages/errors/NotFoundPage.jsx';
 import ProtectedRoute from './ProtectedRoute.jsx';
+import { AuthFlowProvider } from '../features/auth/authFlow.jsx';
+import GuestRoute from './GuestRoute.jsx';
+import { LoadingMessage } from '../components/common/Feedback.jsx';
+
+const SignInPage = lazy(() => import('../pages/auth/SignInPage.jsx'));
+const RegisterPage = lazy(() => import('../pages/auth/RegisterPage.jsx'));
+const VerifyPage = lazy(() => import('../pages/auth/VerifyPage.jsx'));
+const ForgotPasswordPage = lazy(() => import('../pages/auth/ForgotPasswordPage.jsx'));
+const ResetPasswordPage = lazy(() => import('../pages/auth/ResetPasswordPage.jsx'));
+const CustomerAreaPage = lazy(() => import('../pages/account/CustomerAreaPage.jsx'));
 
 export default function AppRoutes() {
   return (
-    <Routes>
-      <Route element={<CustomerLayout />}>
-        <Route index element={<HomePage />} />
-        <Route path="account/login" element={<SignInPage />} />
-        <Route element={<ProtectedRoute />}>
-          <Route path="account/private" element={<CustomerAreaPage />} />
-        </Route>
-        <Route path="*" element={<NotFoundPage />} />
-      </Route>
-    </Routes>
+    <AuthFlowProvider>
+      <Suspense fallback={<LoadingMessage />}>
+        <Routes>
+          <Route element={<CustomerLayout />}>
+            <Route index element={<HomePage />} />
+            <Route element={<GuestRoute />}>
+              <Route path="account/login" element={<SignInPage />} />
+              <Route path="account/register" element={<RegisterPage />} />
+              <Route path="account/verify" element={<VerifyPage />} />
+              <Route path="account/recovery" element={<ForgotPasswordPage />} />
+              <Route path="account/recovery/reset" element={<ResetPasswordPage />} />
+            </Route>
+            <Route element={<ProtectedRoute />}>
+              <Route path="account/private" element={<CustomerAreaPage />} />
+            </Route>
+            <Route path="*" element={<NotFoundPage />} />
+          </Route>
+        </Routes>
+      </Suspense>
+    </AuthFlowProvider>
   );
 }

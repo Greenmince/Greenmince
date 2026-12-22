@@ -102,10 +102,14 @@ describe('authentication middleware security boundaries', () => {
 
   it('rejects malformed pre-auth context and duplicate cookie ambiguity without a database lookup', async () => {
     const customer = createAuthMiddleware(configuration, 'customer');
+    await expect(invoke(customer.preauth, request())).resolves.toMatchObject({
+      code: 'AUTH_CONTEXT_INVALID',
+      statusCode: 401,
+    });
     await expect(
       invoke(customer.preauth, request({ cookie: `${AUTH_COOKIE.customerPreauth.name}=bad` })),
     ).resolves.toMatchObject({
-      code: 'AUTHENTICATION_FAILED',
+      code: 'AUTH_CONTEXT_INVALID',
       statusCode: 401,
     });
     await expect(

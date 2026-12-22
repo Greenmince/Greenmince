@@ -22,7 +22,15 @@ export function parseApiBaseUrl(rawUrl) {
   return parsedUrl.data.replace(/\/$/, '');
 }
 
+export function parseGoogleClientId(rawClientId) {
+  if (rawClientId === undefined || rawClientId === '') return undefined;
+  return /^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(rawClientId)
+    ? rawClientId
+    : undefined;
+}
+
 const configuredUrl = import.meta.env.VITE_API_BASE_URL;
 const localDevelopmentDefault =
   import.meta.env.MODE === 'production' ? undefined : 'http://localhost:5000';
 export const apiBaseUrl = parseApiBaseUrl(configuredUrl ?? localDevelopmentDefault);
+export const googleClientId = parseGoogleClientId(import.meta.env.VITE_GOOGLE_CLIENT_ID);

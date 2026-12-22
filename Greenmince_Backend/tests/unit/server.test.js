@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import { createServerLifecycle } from '../../src/server.js';
+import { EnvironmentValidationError } from '../../src/config/env.js';
 
 function makeDependencies(overrides = {}) {
   const processRef = new EventEmitter();
@@ -32,6 +33,7 @@ function makeDependencies(overrides = {}) {
     createApp: vi.fn(() => ({})),
     createHttpServer: vi.fn(() => server),
     exitProcess: vi.fn(),
+    writeStartupDiagnostic: vi.fn(),
     processRef,
     ...overrides,
   };
@@ -101,14 +103,17 @@ describe('server lifecycle', () => {
   it('does not connect when startup configuration validation fails', async () => {
     const { dependencies, processRef } = makeDependencies({
       validateStartupEnvironment: vi.fn(() => {
-        throw new Error('invalid synthetic config');
+        throw new EnvironmentValidationError(['AUTH_JWT_SECRET']);
       }),
     });
     const lifecycle = createServerLifecycle(dependencies);
 
-    await expect(lifecycle.start()).rejects.toThrow('invalid synthetic config');
+    await expect(lifecycle.start()).rejects.toBeInstanceOf(EnvironmentValidationError);
     expect(dependencies.connectDatabase).not.toHaveBeenCalled();
     expect(processRef.listenerCount('SIGINT')).toBe(0);
+    expect(dependencies.writeStartupDiagnostic).toHaveBeenCalledWith(
+      expect.stringContaining('"invalidVariables":["AUTH_JWT_SECRET"]'),
+    );
   });
 
   it('cleans up after a database connection failure', async () => {
@@ -121,6 +126,41 @@ describe('server lifecycle', () => {
 
     await expect(lifecycle.start()).rejects.toThrow('synthetic db failure');
     expect(dependencies.createHttpServer).not.toHaveBeenCalled();
+    expect(dependencies.disconnectDatabase).toHaveBeenCalledOnce();
+    expect(dependencies.writeStartupDiagnostic).toHaveBeenCalledWith(
+      expect.stringContaining('"stage":"database-connection"'),
+    );
+  });
+
+  it('reports a safe database startup diagnostic without exposing provider error text', async () => {
+    const secret = 'mongodb+srv://private-user:private-password@example.invalid/private-db';
+    const { dependencies } = makeDependencies({
+      connectDatabase: vi.fn(async () => {
+        throw new Error(secret);
+      }),
+    });
+    const lifecycle = createServerLifecycle(dependencies);
+
+    await expect(lifecycle.start()).rejects.toThrow(secret);
+    const diagnostic = dependencies.writeStartupDiagnostic.mock.calls[0][0];
+    expect(diagnostic).toContain('"stage":"database-connection"');
+    expect(diagnostic).not.toContain(secret);
+    expect(diagnostic).not.toContain('private-password');
+  });
+
+  it('reports safe HTTP binding codes and closes startup dependencies', async () => {
+    const { dependencies, server } = makeDependencies();
+    server.listen = vi.fn(() => {
+      queueMicrotask(() =>
+        server.emit('error', Object.assign(new Error('address is in use'), { code: 'EADDRINUSE' })),
+      );
+    });
+    const lifecycle = createServerLifecycle(dependencies);
+
+    await expect(lifecycle.start()).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    const diagnostic = dependencies.writeStartupDiagnostic.mock.calls[0][0];
+    expect(diagnostic).toContain('"stage":"http-listen"');
+    expect(diagnostic).toContain('"code":"EADDRINUSE"');
     expect(dependencies.disconnectDatabase).toHaveBeenCalledOnce();
   });
 

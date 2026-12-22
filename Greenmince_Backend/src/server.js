@@ -3,7 +3,11 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { createApp } from './app.js';
 import { connectDatabase, disconnectDatabase, isDatabaseConnected } from './config/database.js';
-import { loadEnvironment, validateStartupEnvironment } from './config/env.js';
+import {
+  EnvironmentValidationError,
+  loadEnvironment,
+  validateStartupEnvironment,
+} from './config/env.js';
 import { createLogger, getSafeErrorName } from './config/logger.js';
 import { createReservationExpiryRunner } from './modules/orders/reservationExpiryRunner.js';
 
@@ -44,6 +48,7 @@ export function createServerLifecycle(overrides = {}) {
     processRef: process,
     setTimeout,
     clearTimeout,
+    writeStartupDiagnostic: (line) => process.stderr.write(`${line}\n`),
     ...overrides,
   };
   const state = {
@@ -60,6 +65,7 @@ export function createServerLifecycle(overrides = {}) {
   let reservationExpiryRunner;
   let shutdownPromise;
   let signalHandlers = [];
+  let startupStage = 'environment-loading';
 
   async function closeServer() {
     if (!server?.listening) return;
@@ -172,12 +178,16 @@ export function createServerLifecycle(overrides = {}) {
   async function start() {
     try {
       const loadedConfiguration = dependencies.loadEnvironment();
+      startupStage = 'environment-validation';
       configuration = dependencies.validateStartupEnvironment(loadedConfiguration);
+      startupStage = 'logger-initialization';
       logger = dependencies.createLogger({ level: configuration.LOG_LEVEL });
       installSignalHandlers();
+      startupStage = 'database-connection';
       databaseAttempted = true;
       await dependencies.connectDatabase(configuration, { logger });
       if (state.startupInterrupted) throw new Error('Startup interrupted');
+      startupStage = 'application-initialization';
       const app = dependencies.createApp({
         configuration,
         databaseConnected: dependencies.isDatabaseConnected,
@@ -193,6 +203,7 @@ export function createServerLifecycle(overrides = {}) {
         },
       });
       server = dependencies.createHttpServer(app);
+      startupStage = 'http-listen';
       await listen(server, configuration.PORT);
       if (state.startupInterrupted || state.shuttingDown) throw new Error('Startup interrupted');
       state.ready = true;
@@ -213,6 +224,16 @@ export function createServerLifecycle(overrides = {}) {
         },
         'Greenmince backend startup failed',
       );
+      const diagnostic = {
+        event: 'server.startup_failed',
+        stage: startupStage,
+        errorName: getSafeErrorName(error),
+        ...(error instanceof EnvironmentValidationError
+          ? { invalidVariables: error.invalidVariables }
+          : {}),
+        ...(error?.code === 'EADDRINUSE' || error?.code === 'EACCES' ? { code: error.code } : {}),
+      };
+      dependencies.writeStartupDiagnostic(JSON.stringify(diagnostic));
       if (server?.listening || databaseAttempted) {
         await shutdown('startup-failure');
       } else {

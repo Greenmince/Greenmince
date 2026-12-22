@@ -372,7 +372,11 @@ export function createAuthService({
       }
     }
     await registrationRateLimits(request, response, input.emailNormalized);
-    const passwordHash = await hashPassword(input.password, auth.bcryptCost);
+    const passwordHash = await hashPassword(
+      input.password,
+      auth.bcryptCost,
+      context === AUTH_CONTEXT.ADMIN ? 'admin' : 'customer',
+    );
     const registrationId = generateOpaqueToken();
     const challengeId = generateOpaqueToken();
     const parentExpiresAt = expiry(now, AUTH_POLICY.PENDING_REGISTRATION_TTL_SECONDS);
@@ -1798,7 +1802,11 @@ export function createAuthService({
       throw appError('Password is already configured.', 409, 'CONFLICT');
     if (resetFlow && String(user._id) !== String(authorization.userId))
       throw registrationUnavailable();
-    const passwordHash = await hashPassword(newPassword, auth.bcryptCost);
+    const passwordHash = await hashPassword(
+      newPassword,
+      auth.bcryptCost,
+      context === AUTH_CONTEXT.ADMIN ? 'admin' : 'customer',
+    );
     try {
       await withTransaction(async (transaction) => {
         const fenced = await User.updateOne(

@@ -317,19 +317,231 @@ suite('customer email authentication API on isolated replica set', () => {
         'Cookie',
         `gm_customer_preauth=${recoveryContext.cookie}; gm_customer_reset=${resetCookie}`,
       )
-      .send({ newPassword: 'Replacement password 2026 with enough length' });
+      .send({ newPassword: 'Replacement password 2026 with enough length!' });
     expect(reset.status, JSON.stringify(reset.body)).toBe(200);
     expect(reset.body.data.passwordReset).toBe(true);
+    expect(
+      reset.headers['set-cookie'].some((cookie) => cookie.startsWith('gm_customer_preauth=;')),
+    ).toBe(true);
+    expect(
+      reset.headers['set-cookie'].some((cookie) => cookie.startsWith('gm_customer_preauth=;')),
+    ).toBe(true);
     expect(await AuthSession.countDocuments({ state: 'active' })).toBe(0);
     const updated = await User.findOne({ emailNormalized: 'recovery@example.in' }).select(
       '+authMethods.password.hash',
     );
-    expect(
-      await bcrypt.compare(
-        'Replacement password 2026 with enough length',
-        updated.authMethods.password.hash,
-      ),
-    ).toBe(true);
+    const firstNewPassword = 'Replacement password 2026 with enough length!';
+    expect(await bcrypt.compare(firstNewPassword, updated.authMethods.password.hash)).toBe(true);
+    expect(await bcrypt.compare(password, updated.authMethods.password.hash)).toBe(false);
+
+    const replayedReset = await agent
+      .post('/api/v1/auth/password/reset')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', recoveryContext.csrf)
+      .set(
+        'Cookie',
+        `gm_customer_preauth=${recoveryContext.cookie}; gm_customer_reset=${resetCookie}`,
+      )
+      .send({ newPassword: 'Replay should fail 2026!' });
+    expect(replayedReset.status).toBe(401);
+    const afterReset = await bootstrapPreauth(agent);
+    const oldPasswordLogin = await agent
+      .post('/api/v1/auth/login')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', afterReset.csrf)
+      .send({ email: 'recovery@example.in', password });
+    expect(oldPasswordLogin.status).toBe(401);
+    const newPasswordLogin = await agent
+      .post('/api/v1/auth/login')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', afterReset.csrf)
+      .send({ email: 'recovery@example.in', password: firstNewPassword });
+    expect(newPasswordLogin.status, JSON.stringify(newPasswordLogin.body)).toBe(200);
+
+    const secondRecoveryContext = await bootstrapPreauth(agent);
+    const secondRecovery = await agent
+      .post('/api/v1/auth/password/forgot')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', secondRecoveryContext.csrf)
+      .send({ email: 'recovery@example.in' });
+    expect(secondRecovery.status).toBe(202);
+    const secondRecoveryMessage = emails.at(-1);
+    expect(secondRecoveryMessage.kind).toBe('password_reset');
+    const secondVerification = await agent
+      .post('/api/v1/auth/password/reset/verify')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', secondRecoveryContext.csrf)
+      .send({
+        recoveryChallengeId: secondRecovery.body.data.recoveryChallengeId,
+        otp: secondRecoveryMessage.otp,
+      });
+    expect(secondVerification.status).toBe(200);
+    const secondResetCookie = cookieValue(
+      secondVerification.headers['set-cookie'],
+      'gm_customer_reset',
+    );
+    const secondNewPassword = 'Another valid password 2026!';
+    const secondReset = await agent
+      .post('/api/v1/auth/password/reset')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', secondRecoveryContext.csrf)
+      .set(
+        'Cookie',
+        `gm_customer_preauth=${secondRecoveryContext.cookie}; gm_customer_reset=${secondResetCookie}`,
+      )
+      .send({ newPassword: secondNewPassword });
+    expect(secondReset.status).toBe(200);
+    const finalLoginContext = await bootstrapPreauth(agent);
+    const finalLogin = await agent
+      .post('/api/v1/auth/login')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', finalLoginContext.csrf)
+      .send({ email: 'recovery@example.in', password: secondNewPassword });
+    expect(finalLogin.status, JSON.stringify(finalLogin.body)).toBe(200);
+  });
+
+  it('keeps known, unknown, and ineligible recovery responses neutral while issuing no usable unknown grant', async () => {
+    const { app, emails } = buildTestApp();
+    await User.create({
+      name: 'Eligible Customer',
+      email: 'eligible@example.in',
+      emailNormalized: 'eligible@example.in',
+      emailVerifiedAt: new Date(),
+      role: 'customer',
+      status: 'active',
+      authMethods: { password: { hash: await bcrypt.hash(password, 4) } },
+    });
+    await User.create({
+      name: 'Suspended Customer',
+      email: 'suspended@example.in',
+      emailNormalized: 'suspended@example.in',
+      emailVerifiedAt: new Date(),
+      role: 'customer',
+      status: 'suspended',
+      authMethods: { password: { hash: await bcrypt.hash(password, 4) } },
+    });
+    const agent = request.agent(app);
+    const { csrf, cookie } = await bootstrapPreauth(agent);
+    const requestRecovery = (email) =>
+      agent
+        .post('/api/v1/auth/password/forgot')
+        .set('Origin', origin)
+        .set('X-CSRF-Token', csrf)
+        .set('Cookie', `gm_customer_preauth=${cookie}`)
+        .send({ email });
+    const known = await requestRecovery('eligible@example.in');
+    const unknown = await requestRecovery('unknown@example.in');
+    const ineligible = await requestRecovery('suspended@example.in');
+    expect([known.status, unknown.status, ineligible.status]).toEqual([202, 202, 202]);
+    expect(known.body.message).toBe(unknown.body.message);
+    expect(known.body.message).toBe(ineligible.body.message);
+    expect(Object.keys(known.body.data).sort()).toEqual(Object.keys(unknown.body.data).sort());
+    expect(Object.keys(known.body.data).sort()).toEqual(Object.keys(ineligible.body.data).sort());
+    expect(emails).toHaveLength(1);
+    expect(emails[0].to).toBe('eligible@example.in');
+    expect(await User.exists({ emailNormalized: 'unknown@example.in' })).toBeNull();
+
+    const syntheticParent = await AuthChallenge.findOne({
+      challengeId: unknown.body.data.recoveryChallengeId,
+      purpose: 'recovery_parent',
+      context: 'customer',
+    });
+    expect(syntheticParent).toMatchObject({ synthetic: true });
+    expect(syntheticParent.userId).toBeUndefined();
+    const syntheticOtp = await AuthChallenge.findOne({
+      parentChallengeId: syntheticParent.challengeId,
+      purpose: 'password_reset_otp',
+    });
+    expect(syntheticOtp).toMatchObject({ synthetic: true });
+    expect(syntheticOtp.userId).toBeUndefined();
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      expect((await requestRecovery('unknown@example.in')).status).toBe(202);
+    }
+    expect((await requestRecovery('unknown@example.in')).status).toBe(429);
+    expect(emails).toHaveLength(1);
+    const unauthorizedReset = await agent
+      .post('/api/v1/auth/password/reset')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrf)
+      .set('Cookie', `gm_customer_preauth=${cookie}; gm_customer_reset=${'x'.repeat(87)}`)
+      .send({ newPassword: 'Synthetic denial 2026!' });
+    expect(unauthorizedReset.status).toBe(401);
+  });
+
+  it('keeps email/password authentication usable after a verified Google account conflict', async () => {
+    const googleState = { nonce: '' };
+    const { app, emails } = buildGoogleTestApp(async () => ({
+      subject: 'unlinked-google-subject',
+      email: 'same-customer@example.in',
+      emailNormalized: 'same-customer@example.in',
+      name: 'Same Customer',
+      nonce: googleState.nonce,
+      authoritativeEmail: true,
+    }));
+    const agent = request.agent(app);
+    const registrationContext = await bootstrapPreauth(agent);
+    const registration = await agent
+      .post('/api/v1/auth/register')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', registrationContext.csrf)
+      .send({
+        name: 'Same Customer',
+        email: 'same-customer@example.in',
+        mobile: '9876543210',
+        password,
+      });
+    expect(registration.status).toBe(202);
+    expect(await User.exists({ emailNormalized: 'same-customer@example.in' })).toBeNull();
+    const verified = await agent
+      .post('/api/v1/auth/register/verify')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', registrationContext.csrf)
+      .send({ challengeId: registration.body.data.challengeId, otp: emails[0].otp });
+    expect(verified.status).toBe(200);
+    const userId = verified.body.data.user.id;
+    const logout = await agent
+      .post('/api/v1/auth/logout')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', verified.body.data.csrfToken)
+      .send({});
+    expect(logout.status).toBe(200);
+
+    const googleContext = await bootstrapPreauth(agent);
+    const googleChallenge = await agent
+      .post('/api/v1/auth/google/challenge')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', googleContext.csrf)
+      .send({});
+    expect(googleChallenge.status).toBe(200);
+    googleState.nonce = googleChallenge.body.data.nonce;
+    const conflict = await agent
+      .post('/api/v1/auth/google')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', googleContext.csrf)
+      .send({
+        challengeId: googleChallenge.body.data.challengeId,
+        idToken: 'synthetic-google-id-token'.padEnd(200, 'x'),
+      });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.code).toBe('ACCOUNT_LINK_REQUIRED');
+    expect(await AuthSession.countDocuments({ userId, state: 'active' })).toBe(0);
+    expect(await User.countDocuments({ emailNormalized: 'same-customer@example.in' })).toBe(1);
+    const unchanged = await User.findById(userId).select(
+      '+authMethods.password.hash +authMethods.google.subject',
+    );
+    expect(unchanged.authMethods.google?.subject).toBeUndefined();
+    expect(await bcrypt.compare(password, unchanged.authMethods.password.hash)).toBe(true);
+
+    const passwordLogin = await agent
+      .post('/api/v1/auth/login')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', googleContext.csrf)
+      .send({ email: 'same-customer@example.in', password });
+    expect(passwordLogin.status, JSON.stringify(passwordLogin.body)).toBe(200);
+    expect(passwordLogin.body.data.user.id).toBe(userId);
+    expect(await AuthSession.countDocuments({ userId, context: 'customer', state: 'active' })).toBe(
+      1,
+    );
   });
 
   it('registers and authenticates an authoritative Google identity without a password or mobile', async () => {
@@ -410,6 +622,13 @@ suite('customer email authentication API on isolated replica set', () => {
         withPassword.authMethods.password.hash,
       ),
     ).toBe(true);
+    const passwordLoginContext = await bootstrapPreauth(agent);
+    const passwordLogin = await agent
+      .post('/api/v1/auth/login')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', passwordLoginContext.csrf)
+      .send({ email: 'google.customer@gmail.com', password: 'Google-only account password 2026' });
+    expect(passwordLogin.status, JSON.stringify(passwordLogin.body)).toBe(200);
   });
 
   it('requires Greenmince email OTP for a non-authoritative Google email before creating a user', async () => {
@@ -569,9 +788,22 @@ suite('customer email authentication API on isolated replica set', () => {
       .put('/api/v1/auth/password')
       .set('Origin', origin)
       .set('X-CSRF-Token', beforeChange.body.data.csrfToken)
-      .send({ newPassword: 'Changed Greenmince password 2026' });
+      .send({ newPassword: 'Changed Greenmince password 2026!' });
     expect(changed.status, JSON.stringify(changed.body)).toBe(200);
     expect(await AuthSession.countDocuments({ state: 'active' })).toBe(0);
+    const afterChange = await bootstrapPreauth(agent);
+    const oldPasswordLogin = await agent
+      .post('/api/v1/auth/login')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', afterChange.csrf)
+      .send({ email: 'link@example.in', password });
+    expect(oldPasswordLogin.status).toBe(401);
+    const newPasswordLogin = await agent
+      .post('/api/v1/auth/login')
+      .set('Origin', origin)
+      .set('X-CSRF-Token', afterChange.csrf)
+      .send({ email: 'link@example.in', password: 'Changed Greenmince password 2026!' });
+    expect(newPasswordLogin.status).toBe(200);
   });
 
   it('rejects missing CSRF, untrusted Origin, cross-browser verification and unexpected fields', async () => {

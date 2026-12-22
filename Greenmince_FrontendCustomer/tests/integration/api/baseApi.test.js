@@ -2,8 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { baseQueryWithSession, baseApi } from '../../../src/redux/api/baseApi.js';
 import { catalogApi } from '../../../src/redux/api/catalogApi.js';
 import { store } from '../../../src/redux/store/store.js';
-import { sessionAuthenticated } from '../../../src/redux/slices/sessionSlice.js';
-import { clearCsrfToken, setCsrfToken } from '../../../src/redux/api/session.js';
+import {
+  sessionAuthenticated,
+  sessionUnauthenticated,
+} from '../../../src/redux/slices/sessionSlice.js';
+import {
+  clearCsrfToken,
+  invalidateSessionEpoch,
+  setCsrfToken,
+} from '../../../src/redux/api/session.js';
 
 const response = (status, body, headers = {}) =>
   new Response(JSON.stringify(body), {
@@ -33,7 +40,13 @@ describe('customer API infrastructure', () => {
       vi.fn(async (request) => {
         requests.push(request);
         if (request.url.includes('/auth/csrf'))
-          return response(200, envelope({ csrfToken: 'preauth-csrf' }));
+          return response(
+            200,
+            envelope({
+              csrfToken: 'preauth-csrf',
+              expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+            }),
+          );
         return response(200, envelope({ saved: true }));
       }),
     );
@@ -45,6 +58,36 @@ describe('customer API infrastructure', () => {
     expect(requests).toHaveLength(2);
     expect(requests[0].credentials).toBe('include');
     expect(requests[1].headers.get('X-CSRF-Token')).toBe('preauth-csrf');
+  });
+
+  it('renews expired preauthentication CSRF before a recovery mutation without replaying it', async () => {
+    setCsrfToken('expired-preauth-csrf', 'preauth', Date.now() - 1);
+    const requests = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request) => {
+        requests.push(request);
+        if (request.url.includes('/auth/csrf')) {
+          return response(
+            200,
+            envelope({
+              csrfToken: 'fresh-preauth-csrf',
+              expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+            }),
+          );
+        }
+        return response(202, envelope({ recoveryChallengeId: 'synthetic-challenge' }));
+      }),
+    );
+    const result = await baseQueryWithSession(
+      { url: '/auth/password/forgot', method: 'POST', body: { email: 'user@example.test' } },
+      { ...api, type: 'mutation' },
+      { csrfContext: 'preauth' },
+    );
+    expect(result.data.recoveryChallengeId).toBe('synthetic-challenge');
+    expect(requests).toHaveLength(2);
+    expect(requests[0].url).toContain('/auth/csrf?context=preauth');
+    expect(requests[1].headers.get('X-CSRF-Token')).toBe('fresh-preauth-csrf');
   });
 
   it('coordinates concurrent refresh and replays safe reads once', async () => {
@@ -136,22 +179,75 @@ describe('customer API infrastructure', () => {
       'fetch',
       vi.fn(async (request) => {
         requests.push(request);
-        if (request.url.endsWith('/auth/csrf?context=session')) {
-          return response(200, envelope({ csrfToken: 'session-csrf' }));
-        }
         return response(200, envelope({ user }));
       }),
     );
     const result = await store.dispatch(baseApi.endpoints.initializeSession.initiate());
     expect(result.data).toEqual(user);
     expect(store.getState().session).toMatchObject({ status: 'authenticated', user });
-    expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
-      '/api/v1/auth/csrf',
-      '/api/v1/users/me',
-    ]);
+    expect(requests.map((request) => new URL(request.url).pathname)).toEqual(['/api/v1/users/me']);
+    expect(requests[0].credentials).toBe('include');
   });
 
-  it('keeps public category discovery independent when session CSRF bootstrap returns 404', async () => {
+  it('refreshes an expired access cookie once during session restoration', async () => {
+    const user = { id: 'customer-1', name: 'Customer' };
+    const requests = [];
+    store.dispatch(baseApi.util.resetApiState());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request) => {
+        requests.push(request);
+        if (
+          request.url.endsWith('/users/me') &&
+          requests.filter((item) => item.url.endsWith('/users/me')).length === 1
+        ) {
+          return response(401, { success: false, code: 'ACCESS_TOKEN_EXPIRED' });
+        }
+        if (request.url.endsWith('/auth/csrf?context=session')) {
+          return response(200, envelope({ csrfToken: 'session-csrf' }));
+        }
+        if (request.url.endsWith('/auth/refresh')) {
+          return response(200, envelope({ csrfToken: 'rotated-session-csrf' }));
+        }
+        return response(200, envelope({ user }));
+      }),
+    );
+
+    const result = await store.dispatch(baseApi.endpoints.initializeSession.initiate());
+    expect(result.data).toEqual(user);
+    expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+      '/api/v1/users/me',
+      '/api/v1/auth/csrf',
+      '/api/v1/auth/refresh',
+      '/api/v1/users/me',
+    ]);
+    expect(requests[2].headers.get('X-CSRF-Token')).toBe('session-csrf');
+  });
+
+  it('does not restore a stale session after logout fences an in-flight profile response', async () => {
+    let resolveProfile;
+    const profileResponse = new Promise((resolve) => {
+      resolveProfile = resolve;
+    });
+    store.dispatch(baseApi.util.resetApiState());
+    store.dispatch(sessionUnauthenticated());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => profileResponse),
+    );
+
+    const pending = store.dispatch(baseApi.endpoints.initializeSession.initiate());
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    invalidateSessionEpoch();
+    store.dispatch(sessionUnauthenticated());
+    resolveProfile(response(200, envelope({ user: { id: 'stale-user' } })));
+
+    const result = await pending;
+    expect(result.data).toBeNull();
+    expect(store.getState().session.status).toBe('unauthenticated');
+  });
+
+  it('keeps public category discovery independent when session restoration fails', async () => {
     const categories = [{ id: 'category-1', slug: 'cut-vegetables', name: 'Fresh-cut Vegetables' }];
     const requests = [];
     store.dispatch(baseApi.util.resetApiState());
@@ -160,13 +256,6 @@ describe('customer API infrastructure', () => {
       vi.fn(async (request) => {
         const url = new URL(request.url);
         requests.push({ method: request.method, url });
-        if (url.pathname.endsWith('/auth/csrf')) {
-          return response(404, {
-            success: false,
-            code: 'ROUTE_NOT_FOUND',
-            message: 'Route not found',
-          });
-        }
         if (url.pathname.endsWith('/catalog/categories')) {
           return response(200, envelope(categories));
         }
@@ -183,12 +272,12 @@ describe('customer API infrastructure', () => {
     expect(categoryResult.data).toEqual(categories);
     expect(requests.map(({ method, url }) => [method, `${url.pathname}${url.search}`])).toEqual(
       expect.arrayContaining([
-        ['GET', '/api/v1/auth/csrf?context=session'],
+        ['GET', '/api/v1/users/me'],
         ['GET', '/api/v1/catalog/categories'],
       ]),
     );
     expect(requests.every(({ method }) => method === 'GET')).toBe(true);
-    expect(requests.some(({ url }) => url.pathname === '/api/v1/users/me')).toBe(false);
+    expect(requests.some(({ url }) => url.pathname === '/api/v1/users/me')).toBe(true);
   });
 
   it('clears customer session and RTK Query cache when logout finishes', async () => {

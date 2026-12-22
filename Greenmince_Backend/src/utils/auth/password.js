@@ -10,9 +10,21 @@ export function getPasswordUtf8ByteLength(password) {
 }
 
 export function isNewPasswordValid(password) {
+  if (typeof password !== 'string') return false;
+  return (
+    Array.from(password).length >= AUTH_POLICY.PASSWORD_MIN_CODE_POINTS &&
+    getPasswordUtf8ByteLength(password) <= AUTH_POLICY.PASSWORD_MAX_UTF8_BYTES &&
+    /\p{Lu}/u.test(password) &&
+    /\p{Ll}/u.test(password) &&
+    /\p{Nd}/u.test(password) &&
+    /[\p{P}\p{S}]/u.test(password)
+  );
+}
+
+export function isAdminNewPasswordValid(password) {
   return (
     typeof password === 'string' &&
-    Array.from(password).length >= AUTH_POLICY.PASSWORD_MIN_CODE_POINTS &&
+    Array.from(password).length >= AUTH_POLICY.ADMIN_PASSWORD_MIN_CODE_POINTS &&
     getPasswordUtf8ByteLength(password) <= AUTH_POLICY.PASSWORD_MAX_UTF8_BYTES
   );
 }
@@ -24,8 +36,10 @@ export function isPasswordHashInputWithinBcryptLimit(password) {
   );
 }
 
-export async function hashPassword(password, cost = AUTH_POLICY.BCRYPT_COST) {
-  if (!isNewPasswordValid(password)) {
+export async function hashPassword(password, cost = AUTH_POLICY.BCRYPT_COST, policy = 'customer') {
+  const valid =
+    policy === 'admin' ? isAdminNewPasswordValid(password) : isNewPasswordValid(password);
+  if (!valid) {
     throw new RangeError('Password does not meet the new-password policy.');
   }
   if (!Number.isInteger(cost) || cost < 4 || cost > 15) {

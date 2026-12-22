@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import {
   challengeIdSchema,
+  adminNewPasswordSchema,
   emailSchema,
   emptyBodySchema,
   existingPasswordSchema,
   nameSchema,
-  newPasswordSchema,
   otpSchema,
 } from './common.validation.js';
 
@@ -13,7 +13,7 @@ export const adminRegistrationSchema = z
   .object({
     name: nameSchema,
     email: emailSchema,
-    password: newPasswordSchema,
+    password: adminNewPasswordSchema,
   })
   .strict()
   .transform(({ email, ...rest }) => ({
@@ -45,8 +45,8 @@ export const adminPasswordResetResendSchema = z
 export const adminPasswordResetVerificationSchema = z
   .object({ recoveryChallengeId: challengeIdSchema, otp: otpSchema })
   .strict();
-export const adminPasswordResetSchema = z.object({ newPassword: newPasswordSchema }).strict();
+export const adminPasswordResetSchema = z.object({ newPassword: adminNewPasswordSchema }).strict();
 export const adminPasswordChangeSchema = z
-  .object({ currentPassword: existingPasswordSchema, newPassword: newPasswordSchema })
+  .object({ currentPassword: existingPasswordSchema, newPassword: adminNewPasswordSchema })
   .strict();
 export const adminLogoutSchema = emptyBodySchema;

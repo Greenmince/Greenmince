@@ -25,6 +25,7 @@ import {
   hashPassword,
   getDummyPasswordHash,
   getPasswordUtf8ByteLength,
+  isAdminNewPasswordValid,
   isNewPasswordValid,
   isPasswordHashInputWithinBcryptLimit,
   verifyPassword,
@@ -199,23 +200,32 @@ describe('authentication cryptography and expiration', () => {
 
 describe('password utility', () => {
   it('enforces character and bcrypt byte limits without trimming', async () => {
-    expect(isNewPasswordValid('              a')).toBe(true);
+    expect(isNewPasswordValid('Aa1!bcde')).toBe(true);
     expect(isNewPasswordValid('              ')).toBe(false);
-    expect(isNewPasswordValid('a'.repeat(72))).toBe(true);
+    expect(isNewPasswordValid('a'.repeat(72))).toBe(false);
+    expect(isNewPasswordValid('Aa1!bcd')).toBe(false);
+    expect(isNewPasswordValid('Aa1 bcde')).toBe(false);
+    expect(isNewPasswordValid('Äß١€abc1')).toBe(true);
+    expect(isNewPasswordValid(`Aa1!${'é'.repeat(34)}`)).toBe(true);
+    expect(isNewPasswordValid(`Aa1!${'é'.repeat(34)}a`)).toBe(false);
+    expect(isAdminNewPasswordValid('abcdefghijklmnop')).toBe(true);
+    expect(isAdminNewPasswordValid('abcdefghijklmn')).toBe(false);
     expect(isPasswordHashInputWithinBcryptLimit('a'.repeat(72))).toBe(true);
     expect(isPasswordHashInputWithinBcryptLimit('a'.repeat(73))).toBe(false);
     expect(isPasswordHashInputWithinBcryptLimit('\u00e9'.repeat(36))).toBe(true);
     expect(isPasswordHashInputWithinBcryptLimit('\u00e9'.repeat(37))).toBe(false);
     expect(isNewPasswordValid('é'.repeat(36) + 'a')).toBe(false);
-    const password = '  15-character password  ';
+    const password = '  Aa1! password  ';
     const hash = await hashPassword(password, 4);
     expect(await verifyPassword(password, hash)).toBe(true);
     expect(await verifyPassword(password.trim(), hash)).toBe(false);
     expect(await verifyPassword('wrong', 'bad-hash')).toBe(false);
     await expect(hashPassword('short', 4)).rejects.toThrow(/new-password policy/);
-    await expect(hashPassword('A sufficiently long password', 3)).rejects.toThrow(/bcrypt cost/);
-    await expect(hashPassword('A sufficiently long password', 16)).rejects.toThrow(/bcrypt cost/);
+    await expect(hashPassword('Aa1!bcde', 3)).rejects.toThrow(/bcrypt cost/);
+    await expect(hashPassword('Aa1!bcde', 16)).rejects.toThrow(/bcrypt cost/);
     await expect(hashPassword(null, 4)).rejects.toThrow(/new-password policy/);
+    const adminHash = await hashPassword('abcdefghijklmnop', 4, 'admin');
+    expect(await verifyPassword('abcdefghijklmnop', adminHash)).toBe(true);
     expect(await verifyPassword(null, 'anything')).toBe(false);
     expect(await verifyPassword('x'.repeat(73), 'malformed')).toBe(false);
     expect(await verifyPassword('a sufficiently long password', 'not-a-hash')).toBe(false);

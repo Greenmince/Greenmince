@@ -18,6 +18,8 @@ import User from '../../models/User.js';
 import { AppError } from '../../utils/AppError.js';
 
 const unauthorized = () => new AppError('Authentication required.', 401, 'AUTHENTICATION_FAILED');
+const invalidPreauthContext = () =>
+  new AppError('The preauthentication context is invalid or expired.', 401, 'AUTH_CONTEXT_INVALID');
 const csrfError = () => new AppError('CSRF validation failed.', 403, 'CSRF_INVALID');
 
 function findTrustedOrigin(request, configuration) {
@@ -36,14 +38,14 @@ async function getPreauthContext(request, configuration, context = 'customer', n
   const preauthCookie =
     context === 'admin' ? AUTH_COOKIE.adminPreauth : AUTH_COOKIE.customerPreauth;
   const value = requireSingleCookie(request, preauthCookie.name);
-  if (typeof value !== 'string') throw unauthorized();
+  if (typeof value !== 'string') throw invalidPreauthContext();
   const parts = value.split('.');
   if (
     parts.length !== 2 ||
     !/^[A-Za-z0-9_-]{32,128}$/.test(parts[0]) ||
     !/^[A-Za-z0-9_-]{43,128}$/.test(parts[1])
   ) {
-    throw unauthorized();
+    throw invalidPreauthContext();
   }
   const challenge = await AuthChallenge.findOne({
     challengeId: parts[0],
@@ -52,13 +54,13 @@ async function getPreauthContext(request, configuration, context = 'customer', n
     state: 'active',
     expiresAt: { $gt: now },
   }).select('+secretDigest');
-  if (!challenge) throw unauthorized();
+  if (!challenge) throw invalidPreauthContext();
   const expected = createProtectedDigest({
     secret: configuration.auth.csrfSecret,
     purpose: `preauth-cookie-v1:${context}`,
     fields: [context, parts[0], parts[1]],
   });
-  if (!compareProtectedDigests(challenge.secretDigest, expected)) throw unauthorized();
+  if (!compareProtectedDigests(challenge.secretDigest, expected)) throw invalidPreauthContext();
   return {
     id: parts[0],
     cookieValue: value,

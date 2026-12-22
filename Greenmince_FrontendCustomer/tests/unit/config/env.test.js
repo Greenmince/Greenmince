@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseApiBaseUrl } from '../../../src/config/env.js';
+import { parseApiBaseUrl, parseGoogleClientId } from '../../../src/config/env.js';
 
 describe('public API URL configuration', () => {
   it('accepts loopback HTTP for local development and HTTPS for deployment', () => {
@@ -13,4 +13,14 @@ describe('public API URL configuration', () => {
       expect(() => parseApiBaseUrl(value)).toThrow();
     },
   );
+});
+
+describe('public Google client ID configuration', () => {
+  it('accepts public web client IDs and treats missing or invalid values as disabled', () => {
+    expect(parseGoogleClientId('123-web.apps.googleusercontent.com')).toBe(
+      '123-web.apps.googleusercontent.com',
+    );
+    expect(parseGoogleClientId('')).toBeUndefined();
+    expect(parseGoogleClientId('private-or-invalid')).toBeUndefined();
+  });
 });
