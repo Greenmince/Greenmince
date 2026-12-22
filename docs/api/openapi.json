@@ -4159,29 +4159,77 @@
         "operationId": "getApiV1AdminAuthCsrf",
         "tags": ["Administrator authentication"],
         "summary": "GET api v1 admin auth csrf",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "customer or administrator context selected by mounted path and context query",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context. Query context=preauth creates/returns the 30-minute administrator preauthentication context and sets gm_admin_preauth; context=session derives CSRF state from the current administrator session. Origin is required for both.",
+        "x-authentication-context": "administrator context selected by context query",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data. Set-Cookie is emitted for context=preauth to establish gm_admin_preauth; session context does not issue a new cookie.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminCsrfData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "One or more Set-Cookie header fields. Cookie values are HttpOnly, SameSite=Lax, host-only; Secure is enabled in production. Cookie paths and conditional issuance/clearing are stated in the operation description.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": [
+              "AUTHENTICATION_FAILED",
+              "AUTH_CONTEXT_INVALID",
+              "SESSION_EXPIRED"
+            ]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": [
+              "INTERNAL_SERVER_ERROR",
+              "AUTH_TEMPORARILY_UNAVAILABLE"
+            ]
           }
         },
         "parameters": [
@@ -4198,7 +4246,12 @@
             "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Query parameter constraints and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "x-context-dependent-security": {
+          "preauth": "Origin-validated bootstrap; may create the admin preauthentication cookie.",
+          "session": "Requires an administrator access or refresh cookie; refresh never extends the fixed 24-hour absolute session deadline."
+        },
+        "x-cookie-and-session-behavior": "Preauth context creates or reuses the 30-minute preauthentication challenge and sets gm_admin_preauth; session context requires an existing admin access/refresh session and does not issue a cookie.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache."
       }
     },
     "/api/v1/admin/auth/register": {
@@ -4206,39 +4259,97 @@
         "operationId": "postApiV1AdminAuthRegister",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth register",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context. Registration is restricted to exact normalized addresses in the administrator allowlist; email OTP verification is required before the administrator session is issued. This application-level policy is distinct from planned, not-yet-verified Cloudflare Access deployment protection. Administrator new passwords require at least 15 Unicode code points and no more than 72 UTF-8 bytes; no customer composition policy is applied.",
+        "x-authentication-context": "administrator preauthentication",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
-          "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+          "202": {
+            "description": "Accepted; challenge delivery is subject to server policy.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ChallengeData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
                 }
               }
-            }
-          },
-          "202": {
-            "description": "Request accepted for asynchronous verification or recovery processing.",
-            "content": {
-              "application/json": {
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": ["AUTH_CONTEXT_INVALID"]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminRegistrationForbidden",
+            "x-error-codes": ["CSRF_INVALID", "ADMIN_REGISTRATION_NOT_ALLOWED"]
+          },
+          "409": {
+            "description": "The administrator email is already registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "x-error-codes": ["CONFLICT"],
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited",
+            "x-error-codes": ["RATE_LIMIT_EXCEEDED"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4249,9 +4360,24 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRegistration"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Uses the exact normalized-email ADMIN_ALLOWED_EMAILS allowlist; eligible address is required before a pending registration and OTP are created. Cloudflare Access is not part of application runtime contract.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache.",
+        "x-rate-limit-policy": "OTP sends are limited to five per normalized email per hour and a 60-second resend cooldown; requests are also subject to source-scoped protection."
       }
     },
     "/api/v1/admin/auth/register/verify": {
@@ -4259,29 +4385,85 @@
         "operationId": "postApiV1AdminAuthRegisterVerify",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth register verify",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context.",
+        "x-authentication-context": "administrator preauthentication",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data. Issues gm_admin_access and gm_admin_refresh and clears gm_admin_preauth.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminAuthData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "One or more Set-Cookie header fields. Cookie values are HttpOnly, SameSite=Lax, host-only; Secure is enabled in production. Cookie paths and conditional issuance/clearing are stated in the operation description.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": [
+              "VALIDATION_ERROR",
+              "INVALID_JSON",
+              "CHALLENGE_INVALID",
+              "CHALLENGE_EXPIRED",
+              "OTP_INVALID",
+              "OTP_EXPIRED"
+            ]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": ["AUTH_CONTEXT_INVALID"]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited",
+            "x-error-codes": ["RATE_LIMIT_EXCEEDED", "OTP_ATTEMPTS_EXHAUSTED"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4292,9 +4474,24 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminOtp"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Issues administrator access and refresh cookies after email OTP verification and clears administrator preauthentication cookie.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache.",
+        "x-otp-policy": "OTP is six ASCII digits, expires 300 seconds after backend issuance, and is subject to the five-attempt challenge cap and email-scoped failed-attempt limits."
       }
     },
     "/api/v1/admin/auth/register/resend": {
@@ -4302,39 +4499,77 @@
         "operationId": "postApiV1AdminAuthRegisterResend",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth register resend",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context.",
+        "x-authentication-context": "administrator preauthentication",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
-          "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+          "202": {
+            "description": "Accepted; challenge delivery is subject to server policy.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ChallengeData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
                 }
               }
-            }
-          },
-          "202": {
-            "description": "Request accepted for asynchronous verification or recovery processing.",
-            "content": {
-              "application/json": {
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": [
+              "VALIDATION_ERROR",
+              "INVALID_JSON",
+              "CHALLENGE_INVALID",
+              "CHALLENGE_EXPIRED"
+            ]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": ["AUTH_CONTEXT_INVALID"]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited",
+            "x-error-codes": ["RATE_LIMIT_EXCEEDED"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4345,9 +4580,24 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminResend"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Requires the browser-bound pending registration and active admin preauthentication context.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache.",
+        "x-rate-limit-policy": "OTP sends are limited to five per normalized email per hour and a 60-second resend cooldown; requests are also subject to source-scoped protection."
       }
     },
     "/api/v1/admin/auth/login": {
@@ -4355,29 +4605,78 @@
         "operationId": "postApiV1AdminAuthLogin",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth login",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context. Existing password input is verified without applying new-password composition rules. The session uses administrator context/audience and has a fixed 24-hour absolute deadline. Administrator access tokens last at most 15 minutes; the absolute session lasts 24 hours and is not extended by refresh.",
+        "x-authentication-context": "administrator preauthentication",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data. Issues gm_admin_access and gm_admin_refresh.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminAuthData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "One or more Set-Cookie header fields. Cookie values are HttpOnly, SameSite=Lax, host-only; Secure is enabled in production. Cookie paths and conditional issuance/clearing are stated in the operation description.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": ["AUTH_CONTEXT_INVALID", "AUTHENTICATION_FAILED"]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited",
+            "x-error-codes": ["RATE_LIMIT_EXCEEDED"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4388,9 +4687,23 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminLogin"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Issues administrator access and refresh cookies only after administrator credential verification.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache."
       }
     },
     "/api/v1/admin/auth/refresh": {
@@ -4398,29 +4711,82 @@
         "operationId": "postApiV1AdminAuthRefresh",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth refresh",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context. The browser presents the administrator refresh cookie and session CSRF token; refresh rotates the cookie pair without extending the 24-hour absolute deadline.",
+        "x-authentication-context": "administrator session refresh cookie",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data. Rotates gm_admin_access and gm_admin_refresh; the fixed 24-hour absolute administrator session deadline is not extended.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminRefreshData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "One or more Set-Cookie header fields. Cookie values are HttpOnly, SameSite=Lax, host-only; Secure is enabled in production. Cookie paths and conditional issuance/clearing are stated in the operation description.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminRefreshUnauthorized",
+            "x-error-codes": [
+              "AUTHENTICATION_FAILED",
+              "SESSION_EXPIRED",
+              "REFRESH_REUSE_DETECTED"
+            ]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited",
+            "x-error-codes": ["RATE_LIMIT_EXCEEDED"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4431,9 +4797,13 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "x-cookie-and-session-behavior": "Rotates administrator access/refresh cookies. Refresh does not extend the fixed 24-hour absolute administrator session deadline.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache."
       }
     },
     "/api/v1/admin/auth/logout": {
@@ -4441,29 +4811,82 @@
         "operationId": "postApiV1AdminAuthLogout",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth logout",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context.",
+        "x-authentication-context": "authenticated administrator session",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data. Clears administrator access, refresh, preauthentication, and reset cookies.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminLoggedOutData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "One or more Set-Cookie header fields. Cookie values are HttpOnly, SameSite=Lax, host-only; Secure is enabled in production. Cookie paths and conditional issuance/clearing are stated in the operation description.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": [
+              "AUTHENTICATION_FAILED",
+              "ACCESS_TOKEN_EXPIRED",
+              "SESSION_EXPIRED",
+              "CREDENTIAL_VERSION_MISMATCH"
+            ]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited"
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4474,9 +4897,23 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyObject"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Revokes current administrator session and clears administrator access, refresh, preauth and reset cookies.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache."
       }
     },
     "/api/v1/admin/auth/logout-all": {
@@ -4484,29 +4921,82 @@
         "operationId": "postApiV1AdminAuthLogoutAll",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth logout all",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context.",
+        "x-authentication-context": "authenticated administrator session",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data. Clears administrator access, refresh, preauthentication, and reset cookies.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminLoggedOutEverywhereData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "One or more Set-Cookie header fields. Cookie values are HttpOnly, SameSite=Lax, host-only; Secure is enabled in production. Cookie paths and conditional issuance/clearing are stated in the operation description.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": [
+              "AUTHENTICATION_FAILED",
+              "ACCESS_TOKEN_EXPIRED",
+              "SESSION_EXPIRED",
+              "CREDENTIAL_VERSION_MISMATCH"
+            ]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited"
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4517,9 +5007,23 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyObject"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Revokes administrator sessions and clears administrator access, refresh, preauth and reset cookies.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache."
       }
     },
     "/api/v1/admin/auth/password/forgot": {
@@ -4527,39 +5031,72 @@
         "operationId": "postApiV1AdminAuthPasswordForgot",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth password forgot",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context.",
+        "x-authentication-context": "administrator preauthentication",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
-          "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+          "202": {
+            "description": "Accepted; challenge delivery is subject to server policy.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RecoveryChallengeData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
                 }
               }
-            }
-          },
-          "202": {
-            "description": "Request accepted for asynchronous verification or recovery processing.",
-            "content": {
-              "application/json": {
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": ["AUTH_CONTEXT_INVALID"]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited",
+            "x-error-codes": ["RATE_LIMIT_EXCEEDED"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4570,9 +5107,24 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminForgot"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Recovery response is neutral; eligible account delivery is subject to rate limits. Recovery state is bound to the administrator preauthentication context.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache.",
+        "x-rate-limit-policy": "OTP sends are limited to five per normalized email per hour and a 60-second resend cooldown; requests are also subject to source-scoped protection."
       }
     },
     "/api/v1/admin/auth/password/reset/resend": {
@@ -4580,39 +5132,77 @@
         "operationId": "postApiV1AdminAuthPasswordResetResend",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth password reset resend",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context. Recovery OTPs expire after 300 seconds; reset authorization is browser/preauthentication-context bound and short-lived. Resend is subject to the 60-second cooldown and configured rate limits.",
+        "x-authentication-context": "administrator preauthentication",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
-          "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+          "202": {
+            "description": "Accepted; challenge delivery is subject to server policy.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RecoveryResendData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
                 }
               }
-            }
-          },
-          "202": {
-            "description": "Request accepted for asynchronous verification or recovery processing.",
-            "content": {
-              "application/json": {
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": [
+              "VALIDATION_ERROR",
+              "INVALID_JSON",
+              "CHALLENGE_INVALID",
+              "CHALLENGE_EXPIRED"
+            ]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": ["AUTH_CONTEXT_INVALID"]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited",
+            "x-error-codes": ["RATE_LIMIT_EXCEEDED"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4623,9 +5213,24 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRecoveryResend"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Requires browser-bound recovery parent and preauthentication context; resend cooldown and send limits apply.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache.",
+        "x-rate-limit-policy": "OTP sends are limited to five per normalized email per hour and a 60-second resend cooldown; requests are also subject to source-scoped protection."
       }
     },
     "/api/v1/admin/auth/password/reset/verify": {
@@ -4633,29 +5238,85 @@
         "operationId": "postApiV1AdminAuthPasswordResetVerify",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth password reset verify",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context. Recovery OTPs expire after 300 seconds; reset authorization is browser/preauthentication-context bound and short-lived. Resend is subject to the 60-second cooldown and configured rate limits.",
+        "x-authentication-context": "administrator preauthentication",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data. Issues gm_admin_reset only when the recovery OTP is authorized; a neutral/non-authorized result does not issue it.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RecoveryVerifiedData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "One or more Set-Cookie header fields. Cookie values are HttpOnly, SameSite=Lax, host-only; Secure is enabled in production. Cookie paths and conditional issuance/clearing are stated in the operation description.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": [
+              "VALIDATION_ERROR",
+              "INVALID_JSON",
+              "CHALLENGE_INVALID",
+              "CHALLENGE_EXPIRED",
+              "OTP_INVALID",
+              "OTP_EXPIRED"
+            ]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": ["AUTH_CONTEXT_INVALID"]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited",
+            "x-error-codes": ["RATE_LIMIT_EXCEEDED", "OTP_ATTEMPTS_EXHAUSTED"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4666,9 +5327,24 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRecoveryVerify"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Six-digit email OTP expires after 300 seconds; maximum five attempts. Sets the reset cookie only when OTP proof authorizes reset.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache.",
+        "x-otp-policy": "OTP is six ASCII digits, expires 300 seconds after backend issuance, and is subject to the five-attempt challenge cap and email-scoped failed-attempt limits."
       }
     },
     "/api/v1/admin/auth/password/reset": {
@@ -4676,42 +5352,110 @@
         "operationId": "postApiV1AdminAuthPasswordReset",
         "tags": ["Administrator authentication"],
         "summary": "POST api v1 admin auth password reset",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context. Recovery OTPs expire after 300 seconds; reset authorization is browser/preauthentication-context bound and short-lived. Resend is subject to the 60-second cooldown and configured rate limits. Administrator new passwords require at least 15 Unicode code points and no more than 72 UTF-8 bytes.",
+        "x-authentication-context": "administrator preauthentication",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data. Consumes and clears gm_admin_reset and clears administrator session/context cookies after successful password replacement.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminPasswordResetData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "One or more Set-Cookie header fields. Cookie values are HttpOnly, SameSite=Lax, host-only; Secure is enabled in production. Cookie paths and conditional issuance/clearing are stated in the operation description.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": [
+              "VALIDATION_ERROR",
+              "INVALID_JSON",
+              "CHALLENGE_INVALID",
+              "CHALLENGE_EXPIRED"
+            ]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": ["AUTH_CONTEXT_INVALID"]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited"
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
           {
-            "AdminPreAuthCookie": []
+            "AdminPreAuthCookie": [],
+            "AdminResetCookie": []
           }
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminReset"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Requires both administrator preauthentication and reset authorization cookies. Reset authorization is single-use; success clears reset and administrator context cookies.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache."
       }
     },
     "/api/v1/admin/auth/password": {
@@ -4719,29 +5463,82 @@
         "operationId": "putApiV1AdminAuthPassword",
         "tags": ["Administrator authentication"],
         "summary": "PUT api v1 admin auth password",
-        "description": "Registered in src/routes/auth/auth.routes.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context. New administrator passwords require at least 15 Unicode code points and no more than 72 UTF-8 bytes; current-password verification uses existing-password validation.",
+        "x-authentication-context": "authenticated administrator session",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data. Clears administrator session/context cookies after successful password replacement.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminPasswordChangedData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "One or more Set-Cookie header fields. Cookie values are HttpOnly, SameSite=Lax, host-only; Secure is enabled in production. Cookie paths and conditional issuance/clearing are stated in the operation description.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": [
+              "AUTHENTICATION_FAILED",
+              "ACCESS_TOKEN_EXPIRED",
+              "SESSION_EXPIRED",
+              "CREDENTIAL_VERSION_MISMATCH"
+            ]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
+          },
+          "429": {
+            "$ref": "#/components/responses/AdminRateLimited"
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+          },
+          "503": {
+            "$ref": "#/components/responses/AdminServiceUnavailable",
+            "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
           }
         },
         "security": [
@@ -4752,9 +5549,23 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/routes/auth/auth.routes.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPasswordChange"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Requires current admin session, current password and valid new password; successful credential replacement revokes/clears administrator session cookies.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache."
       }
     },
     "/api/v1/admin/categories": {
@@ -7801,29 +8612,69 @@
         "operationId": "getApiV1AdminUsersMe",
         "tags": ["Administrator account"],
         "summary": "GET api v1 admin users me",
-        "description": "Registered in src/app.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context.",
+        "x-authentication-context": "authenticated administrator session",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminProfileData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": [
+              "AUTHENTICATION_FAILED",
+              "ACCESS_TOKEN_EXPIRED",
+              "SESSION_EXPIRED",
+              "CREDENTIAL_VERSION_MISMATCH"
+            ]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
           }
         },
         "security": [
@@ -7831,36 +8682,77 @@
             "AdminSessionCookie": []
           }
         ],
-        "x-unresolved-contract": "Query parameter constraints and operation-specific successful data schema need transcription from src/app.js and its validation/controller/service imports. No placeholder schema is supplied.",
-        "parameters": []
+        "parameters": [],
+        "x-cookie-and-session-behavior": "Profile reads are administrator-session protected; verified email is immutable and excluded from profile updates.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache."
       },
       "patch": {
         "operationId": "patchApiV1AdminUsersMe",
         "tags": ["Administrator account"],
         "summary": "PATCH api v1 admin users me",
-        "description": "Registered in src/app.js. Authentication context: administrator. Use the operation's source route, imported Zod schema, controller and service to establish payload details; this operation inventory does not infer them from the route name.",
-        "x-authentication-context": "administrator",
+        "description": "Source-verified administrator contract. Authentication context and security middleware are defined by src/routes/auth/auth.routes.js; request and projected response schemas reflect the route validators and controller response. All administrator auth/profile responses set Cache-Control: private, no-store and Pragma: no-cache. Mutations require an exact configured Origin and the matching administrator CSRF context. Only name is accepted. Administrator email is immutable; profile data is the sanitized service projection.",
+        "x-authentication-context": "authenticated administrator session",
         "x-contract-source": "src/routes/auth/auth.routes.js",
-        "x-contract-status": "inventory-only",
+        "x-contract-status": "complete",
         "responses": {
           "200": {
-            "description": "Successful JSON response. Success envelopes have success=true, message, and operation-specific data when provided.",
+            "description": "Successful response with operation-specific administrator data.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["data"],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminProfileData"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "private, no-store",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "no-cache",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "$ref": "#/components/responses/AdminBadRequest",
+            "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "$ref": "#/components/responses/AdminUnauthorized",
+            "x-error-codes": [
+              "AUTHENTICATION_FAILED",
+              "ACCESS_TOKEN_EXPIRED",
+              "SESSION_EXPIRED",
+              "CREDENTIAL_VERSION_MISMATCH"
+            ]
+          },
+          "403": {
+            "$ref": "#/components/responses/AdminForbidden",
+            "x-error-codes": ["CSRF_INVALID"]
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "$ref": "#/components/responses/AdminInternalError",
+            "x-error-codes": ["INTERNAL_SERVER_ERROR"]
           }
         },
         "security": [
@@ -7871,9 +8763,23 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/TrustedOrigin"
           }
         ],
-        "x-unresolved-contract": "Request body schema and operation-specific successful data schema need transcription from src/app.js and its validation/controller/service imports. No placeholder schema is supplied."
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminProfilePatch"
+              }
+            }
+          }
+        },
+        "x-cookie-and-session-behavior": "Profile reads are administrator-session protected; verified email is immutable and excluded from profile updates.",
+        "x-response-cache-policy": "Cache-Control: private, no-store; Pragma: no-cache."
       }
     },
     "/api/v1/users/me/addresses": {
@@ -12247,6 +13153,12 @@
         "in": "cookie",
         "name": "gm_customer_reset",
         "description": "HttpOnly host-scoped password-reset authorization cookie."
+      },
+      "AdminResetCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "gm_admin_reset",
+        "description": "HttpOnly host-only reset-authorization cookie scoped to /api/v1/admin/auth/password/reset; issued only after successful administrator recovery OTP authorization and consumed/cleared by reset completion."
       }
     },
     "parameters": {
@@ -21217,13 +22129,30 @@
       "CustomerHistoricalProductSnapshot": {
         "type": "object",
         "properties": {
-          "productName": { "type": "string" },
-          "variantName": { "type": "string" },
-          "sellingAmount": { "type": "string" },
-          "sellingUnit": { "type": "string" },
-          "dietaryClassification": { "type": "string" },
-          "allergenStatus": { "type": "string" },
-          "allergens": { "type": "array", "items": { "type": "string" } }
+          "productName": {
+            "type": "string"
+          },
+          "variantName": {
+            "type": "string"
+          },
+          "sellingAmount": {
+            "type": "string"
+          },
+          "sellingUnit": {
+            "type": "string"
+          },
+          "dietaryClassification": {
+            "type": "string"
+          },
+          "allergenStatus": {
+            "type": "string"
+          },
+          "allergens": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         },
         "required": [
           "productName",
@@ -21237,21 +22166,45 @@
       },
       "CustomerHistoricalPurchaseLine": {
         "oneOf": [
-          { "$ref": "#/components/schemas/CustomerHistoricalDailyLine" },
-          { "$ref": "#/components/schemas/CustomerHistoricalWeeklyLine" },
-          { "$ref": "#/components/schemas/CustomerHistoricalComboLine" }
+          {
+            "$ref": "#/components/schemas/CustomerHistoricalDailyLine"
+          },
+          {
+            "$ref": "#/components/schemas/CustomerHistoricalWeeklyLine"
+          },
+          {
+            "$ref": "#/components/schemas/CustomerHistoricalComboLine"
+          }
         ],
-        "discriminator": { "propertyName": "type" }
+        "discriminator": {
+          "propertyName": "type"
+        }
       },
       "CustomerHistoricalLineBase": {
         "type": "object",
         "properties": {
-          "lineId": { "type": "string" },
-          "type": { "type": "string", "enum": ["daily", "weekly", "combo"] },
-          "displayName": { "type": "string" },
-          "originalQuantity": { "type": "integer", "minimum": 1 },
-          "cancelledQuantity": { "type": "integer", "minimum": 0 },
-          "remainingQuantity": { "type": "integer", "minimum": 0 },
+          "lineId": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["daily", "weekly", "combo"]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "originalQuantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cancelledQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remainingQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
           "unitPricePaise": {
             "type": "integer",
             "minimum": 0,
@@ -21276,17 +22229,23 @@
       },
       "CustomerHistoricalDailyLine": {
         "allOf": [
-          { "$ref": "#/components/schemas/CustomerHistoricalLineBase" },
+          {
+            "$ref": "#/components/schemas/CustomerHistoricalLineBase"
+          },
           {
             "type": "object",
             "properties": {
-              "type": { "const": "daily" },
+              "type": {
+                "const": "daily"
+              },
               "deliveryDate": {
                 "type": "string",
                 "format": "date",
                 "description": "Gregorian Asia/Kolkata business date."
               },
-              "slot": { "type": "string" },
+              "slot": {
+                "type": "string"
+              },
               "product": {
                 "$ref": "#/components/schemas/CustomerHistoricalProductSnapshot"
               }
@@ -21298,17 +22257,23 @@
       },
       "CustomerHistoricalWeeklyLine": {
         "allOf": [
-          { "$ref": "#/components/schemas/CustomerHistoricalLineBase" },
+          {
+            "$ref": "#/components/schemas/CustomerHistoricalLineBase"
+          },
           {
             "type": "object",
             "properties": {
-              "type": { "const": "weekly" },
+              "type": {
+                "const": "weekly"
+              },
               "deliveryWeek": {
                 "type": "string",
                 "format": "date",
                 "description": "Gregorian Asia/Kolkata business-date anchor for the package week."
               },
-              "mealPeriod": { "type": "string" },
+              "mealPeriod": {
+                "type": "string"
+              },
               "selections": {
                 "type": "array",
                 "minItems": 5,
@@ -21316,9 +22281,17 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "deliveryDate": { "type": "string", "format": "date" },
-                    "slot": { "type": "string" },
-                    "unitsPerOffer": { "type": "integer", "minimum": 1 },
+                    "deliveryDate": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "slot": {
+                      "type": "string"
+                    },
+                    "unitsPerOffer": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
                     "product": {
                       "$ref": "#/components/schemas/CustomerHistoricalProductSnapshot"
                     }
@@ -21339,9 +22312,18 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "deliveryDate": { "type": "string", "format": "date" },
-                    "unitMerchandisePaise": { "type": "integer", "minimum": 0 },
-                    "merchandisePaise": { "type": "integer", "minimum": 0 }
+                    "deliveryDate": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "unitMerchandisePaise": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "merchandisePaise": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
                   },
                   "required": [
                     "deliveryDate",
@@ -21356,8 +22338,14 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "deliveryDate": { "type": "string", "format": "date" },
-                    "quantity": { "type": "integer", "minimum": 0 }
+                    "deliveryDate": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
                   },
                   "required": ["deliveryDate", "quantity"],
                   "additionalProperties": false
@@ -21377,17 +22365,23 @@
       },
       "CustomerHistoricalComboLine": {
         "allOf": [
-          { "$ref": "#/components/schemas/CustomerHistoricalLineBase" },
+          {
+            "$ref": "#/components/schemas/CustomerHistoricalLineBase"
+          },
           {
             "type": "object",
             "properties": {
-              "type": { "const": "combo" },
+              "type": {
+                "const": "combo"
+              },
               "deliveryDate": {
                 "type": "string",
                 "format": "date",
                 "description": "Gregorian Asia/Kolkata business date."
               },
-              "slot": { "type": "string" },
+              "slot": {
+                "type": "string"
+              },
               "components": {
                 "type": "array",
                 "minItems": 1,
@@ -21395,7 +22389,10 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "quantityPerOffer": { "type": "integer", "minimum": 1 },
+                    "quantityPerOffer": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
                     "product": {
                       "$ref": "#/components/schemas/CustomerHistoricalProductSnapshot"
                     }
@@ -22261,6 +23258,337 @@
         },
         "required": ["success", "message", "data"],
         "additionalProperties": false
+      },
+      "AdminPublicUser": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "mobile",
+          "role",
+          "status",
+          "emailVerifiedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "mobile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "const": "admin"
+          },
+          "status": {
+            "type": "string"
+          },
+          "emailVerifiedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminProfileData": {
+        "type": "object",
+        "required": ["user"],
+        "properties": {
+          "user": {
+            "type": "object",
+            "required": ["id", "name", "email", "mobile"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string",
+                "format": "email"
+              },
+              "mobile": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminAuthData": {
+        "type": "object",
+        "required": ["user", "csrfToken"],
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/AdminPublicUser"
+          },
+          "csrfToken": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminCsrfData": {
+        "type": "object",
+        "required": ["csrfToken", "expiresAt"],
+        "properties": {
+          "csrfToken": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminRefreshData": {
+        "type": "object",
+        "required": ["refreshed", "csrfToken"],
+        "properties": {
+          "refreshed": {
+            "const": true
+          },
+          "csrfToken": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminLoggedOutData": {
+        "type": "object",
+        "required": ["loggedOut"],
+        "properties": {
+          "loggedOut": {
+            "const": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminLoggedOutEverywhereData": {
+        "type": "object",
+        "required": ["loggedOutEverywhere"],
+        "properties": {
+          "loggedOutEverywhere": {
+            "const": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminPasswordResetData": {
+        "type": "object",
+        "required": ["passwordReset"],
+        "properties": {
+          "passwordReset": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminPasswordChangedData": {
+        "type": "object",
+        "required": ["passwordChanged"],
+        "properties": {
+          "passwordChanged": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminRegistration": {
+        "type": "object",
+        "required": ["name", "email", "password"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100,
+            "description": "Trimmed; 2–100 valid Unicode characters; control characters are rejected."
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "minLength": 3,
+            "maxLength": 254,
+            "description": "Validated as email, trimmed, then normalized for identity/rate-limit lookup; the API does not accept a separate normalized-email field."
+          },
+          "password": {
+            "type": "string",
+            "minLength": 15,
+            "description": "At least 15 Unicode code points and at most 72 UTF-8 bytes. The byte limit cannot be represented by maxLength. Maximum is measured in UTF-8 bytes, not characters.",
+            "x-maxUtf8Bytes": 72,
+            "x-minUnicodeCodePoints": 15
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminLogin": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "minLength": 3,
+            "maxLength": 254,
+            "description": "Validated as email, trimmed, then normalized for identity/rate-limit lookup; the API does not accept a separate normalized-email field."
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Existing password; validated for bcrypt input length without applying new-password policy."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminOtp": {
+        "type": "object",
+        "required": ["challengeId", "otp"],
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]{32,128}$"
+          },
+          "otp": {
+            "type": "string",
+            "pattern": "^\\d{6}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminResend": {
+        "type": "object",
+        "required": ["challengeId"],
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]{32,128}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminForgot": {
+        "type": "object",
+        "required": ["email"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "minLength": 3,
+            "maxLength": 254,
+            "description": "Validated as email, trimmed, then normalized for identity/rate-limit lookup; the API does not accept a separate normalized-email field."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminRecoveryResend": {
+        "type": "object",
+        "required": ["recoveryChallengeId"],
+        "properties": {
+          "recoveryChallengeId": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]{32,128}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminRecoveryVerify": {
+        "type": "object",
+        "required": ["recoveryChallengeId", "otp"],
+        "properties": {
+          "recoveryChallengeId": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]{32,128}$"
+          },
+          "otp": {
+            "type": "string",
+            "pattern": "^\\d{6}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminReset": {
+        "type": "object",
+        "required": ["newPassword"],
+        "properties": {
+          "newPassword": {
+            "type": "string",
+            "minLength": 15,
+            "description": "At least 15 Unicode code points and at most 72 UTF-8 bytes. Maximum is measured in UTF-8 bytes, not characters.",
+            "x-maxUtf8Bytes": 72,
+            "x-minUnicodeCodePoints": 15
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminPasswordChange": {
+        "type": "object",
+        "required": ["currentPassword", "newPassword"],
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "newPassword": {
+            "type": "string",
+            "minLength": 15,
+            "description": "At least 15 Unicode code points and at most 72 UTF-8 bytes. Maximum is measured in UTF-8 bytes, not characters.",
+            "x-maxUtf8Bytes": 72,
+            "x-minUnicodeCodePoints": 15
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminProfilePatch": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100,
+            "description": "Trimmed; 2–100 valid Unicode characters; control characters are rejected."
+          }
+        },
+        "additionalProperties": false
+      },
+      "EmptyObject": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
       }
     },
     "responses": {
@@ -22303,6 +23631,260 @@
             }
           }
         }
+      },
+      "Forbidden": {
+        "description": "The origin, authorization, or administrator registration allowlist check failed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "x-error-codes": ["CSRF_INVALID"]
+      },
+      "RateLimited": {
+        "description": "An authentication or OTP rate limit was reached. Retry-After contains the server-provided delay in seconds.",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds until retry is permitted.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "x-error-codes": ["RATE_LIMIT_EXCEEDED"]
+      },
+      "AdminRegistrationForbidden": {
+        "description": "CSRF validation failed or the supplied email is not in the exact administrator allowlist.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "x-error-codes": ["CSRF_INVALID", "ADMIN_REGISTRATION_NOT_ALLOWED"],
+        "headers": {
+          "Cache-Control": {
+            "description": "private, no-store",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Pragma": {
+            "description": "no-cache",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AdminBadRequest": {
+        "description": "Invalid input or rejected precondition; code is stable for the specific failure.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "description": "private, no-store",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Pragma": {
+            "description": "no-cache",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "x-error-codes": ["VALIDATION_ERROR", "INVALID_JSON"]
+      },
+      "AdminUnauthorized": {
+        "description": "Missing, expired, revoked or invalid authentication context.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "description": "private, no-store",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Pragma": {
+            "description": "no-cache",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "x-error-codes": [
+          "AUTHENTICATION_FAILED",
+          "ACCESS_TOKEN_EXPIRED",
+          "SESSION_EXPIRED",
+          "CREDENTIAL_VERSION_MISMATCH"
+        ]
+      },
+      "AdminForbidden": {
+        "description": "The origin, authorization, or administrator registration allowlist check failed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "x-error-codes": ["CSRF_INVALID"],
+        "headers": {
+          "Cache-Control": {
+            "description": "private, no-store",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Pragma": {
+            "description": "no-cache",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AdminInternalError": {
+        "description": "Unexpected server failure; internal details are not exposed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "description": "private, no-store",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Pragma": {
+            "description": "no-cache",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "x-error-codes": ["INTERNAL_SERVER_ERROR"]
+      },
+      "AdminRateLimited": {
+        "description": "An authentication or OTP rate limit was reached. Retry-After contains the server-provided delay in seconds.",
+        "headers": {
+          "Cache-Control": {
+            "description": "private, no-store",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Pragma": {
+            "description": "no-cache",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Retry-After": {
+            "description": "Seconds until retry is permitted.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "x-error-codes": ["RATE_LIMIT_EXCEEDED"]
+      },
+      "AdminServiceUnavailable": {
+        "description": "Service is not ready or is shutting down. The 5xx message is intentionally generic.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "description": "private, no-store",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Pragma": {
+            "description": "no-cache",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "x-error-codes": ["AUTH_TEMPORARILY_UNAVAILABLE"]
+      },
+      "AdminRefreshUnauthorized": {
+        "description": "Administrator session refresh failed; administrator cookies are cleared when the controller returns a 401.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "description": "private, no-store",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Pragma": {
+            "description": "no-cache",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Set-Cookie": {
+            "description": "Clears administrator access, refresh, preauthentication, and reset cookies.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "x-error-codes": [
+          "AUTHENTICATION_FAILED",
+          "ACCESS_TOKEN_EXPIRED",
+          "SESSION_EXPIRED",
+          "CREDENTIAL_VERSION_MISMATCH"
+        ]
       }
     }
   }

@@ -117,6 +117,223 @@ describe('OpenAPI runtime contract', () => {
     visit(specification);
   });
 
+  it('verifies all administrator authentication and profile contract details', async () => {
+    const specification = JSON.parse(await readFile(specificationPath, 'utf8'));
+    const operations = [
+      ['get', '/api/v1/admin/auth/csrf', undefined, 'AdminCsrfData'],
+      ['post', '/api/v1/admin/auth/register', 'AdminRegistration', 'ChallengeData'],
+      ['post', '/api/v1/admin/auth/register/verify', 'AdminOtp', 'AdminAuthData'],
+      ['post', '/api/v1/admin/auth/register/resend', 'AdminResend', 'ChallengeData'],
+      ['post', '/api/v1/admin/auth/login', 'AdminLogin', 'AdminAuthData'],
+      ['post', '/api/v1/admin/auth/refresh', undefined, 'AdminRefreshData'],
+      ['post', '/api/v1/admin/auth/logout', 'EmptyObject', 'AdminLoggedOutData'],
+      ['post', '/api/v1/admin/auth/logout-all', 'EmptyObject', 'AdminLoggedOutEverywhereData'],
+      ['post', '/api/v1/admin/auth/password/forgot', 'AdminForgot', 'RecoveryChallengeData'],
+      [
+        'post',
+        '/api/v1/admin/auth/password/reset/resend',
+        'AdminRecoveryResend',
+        'RecoveryResendData',
+      ],
+      [
+        'post',
+        '/api/v1/admin/auth/password/reset/verify',
+        'AdminRecoveryVerify',
+        'RecoveryVerifiedData',
+      ],
+      ['post', '/api/v1/admin/auth/password/reset', 'AdminReset', 'AdminPasswordResetData'],
+      ['put', '/api/v1/admin/auth/password', 'AdminPasswordChange', 'AdminPasswordChangedData'],
+      ['get', '/api/v1/admin/users/me', undefined, 'AdminProfileData'],
+      ['patch', '/api/v1/admin/users/me', 'AdminProfilePatch', 'AdminProfileData'],
+    ];
+
+    const successStatuses = new Map([
+      ['/api/v1/admin/auth/csrf', '200'],
+      ['/api/v1/admin/auth/register', '202'],
+      ['/api/v1/admin/auth/register/verify', '200'],
+      ['/api/v1/admin/auth/register/resend', '202'],
+      ['/api/v1/admin/auth/login', '200'],
+      ['/api/v1/admin/auth/refresh', '200'],
+      ['/api/v1/admin/auth/logout', '200'],
+      ['/api/v1/admin/auth/logout-all', '200'],
+      ['/api/v1/admin/auth/password/forgot', '202'],
+      ['/api/v1/admin/auth/password/reset/resend', '202'],
+      ['/api/v1/admin/auth/password/reset/verify', '200'],
+      ['/api/v1/admin/auth/password/reset', '200'],
+      ['/api/v1/admin/auth/password', '200'],
+      ['/api/v1/admin/users/me', '200'],
+    ]);
+    const sessionCookiePaths = [
+      '/api/v1/admin/auth/csrf',
+      '/api/v1/admin/auth/register/verify',
+      '/api/v1/admin/auth/login',
+      '/api/v1/admin/auth/refresh',
+      '/api/v1/admin/auth/logout',
+      '/api/v1/admin/auth/logout-all',
+      '/api/v1/admin/auth/password/reset/verify',
+      '/api/v1/admin/auth/password/reset',
+      '/api/v1/admin/auth/password',
+    ];
+
+    for (const [method, path, requestSchema, responseSchema] of operations) {
+      const operation = specification.paths[path][method];
+      expect(operation['x-contract-status'], `${method} ${path}`).toBe('complete');
+      expect(operation['x-unresolved-contract'], `${method} ${path}`).toBeUndefined();
+      expect(operation.operationId).toBeTruthy();
+      expect(operation['x-authentication-context']).toBeTruthy();
+      expect(operation['x-cookie-and-session-behavior']).toBeTruthy();
+      if (requestSchema) {
+        expect(operation.requestBody?.content?.['application/json']?.schema).toEqual({
+          $ref: `#/components/schemas/${requestSchema}`,
+        });
+      }
+      const successStatus = successStatuses.get(path);
+      const success = operation.responses[successStatus];
+      expect(success, `${method} ${path} has success envelope`).toBeDefined();
+      expect(success.content?.['application/json']?.schema?.allOf?.[0]).toEqual({
+        $ref: '#/components/schemas/SuccessEnvelope',
+      });
+      expect(success.content['application/json'].schema.allOf[1].properties.data).toEqual({
+        $ref: `#/components/schemas/${responseSchema}`,
+      });
+      expect(success.headers?.['Cache-Control']?.schema).toEqual({ type: 'string' });
+      expect(success.headers?.Pragma?.schema).toEqual({ type: 'string' });
+      expect(operation.responses['400']).toBeDefined();
+      expect(operation.responses['401']).toBeDefined();
+      expect(operation.responses['500']).toBeDefined();
+      for (const status of ['400', '401', '500']) {
+        const error = resolveLocalReference(specification, operation.responses[status].$ref);
+        expect(error, `${method} ${path} ${status} error response`).toBeDefined();
+        expect(error.headers?.['Cache-Control']?.schema).toEqual({ type: 'string' });
+        expect(error.headers?.Pragma?.schema).toEqual({ type: 'string' });
+        expect(
+          (operation.responses[status]['x-error-codes'] ?? error['x-error-codes'])?.length,
+          `${method} ${path} ${status} error codes`,
+        ).toBeGreaterThan(0);
+      }
+      if (['post', 'put', 'patch', 'delete'].includes(method)) {
+        expect(operation.parameters).toContainEqual(
+          expect.objectContaining({ $ref: '#/components/parameters/CsrfToken' }),
+        );
+        expect(operation.parameters).toContainEqual(
+          expect.objectContaining({ $ref: '#/components/parameters/TrustedOrigin' }),
+        );
+      }
+      if (sessionCookiePaths.includes(path)) {
+        expect(success.headers?.['Set-Cookie']?.schema).toEqual({ type: 'string' });
+      }
+    }
+
+    expect(specification.components.schemas.AdminRegistration.properties.password).toMatchObject({
+      minLength: 15,
+      'x-minUnicodeCodePoints': 15,
+      'x-maxUtf8Bytes': 72,
+    });
+    expect(specification.components.schemas.AdminReset.properties.newPassword).toMatchObject({
+      minLength: 15,
+      'x-minUnicodeCodePoints': 15,
+      'x-maxUtf8Bytes': 72,
+    });
+    expect(specification.components.schemas.AdminLogin.properties.password).toMatchObject({
+      minLength: 1,
+    });
+    expect(specification.components.schemas.AdminPublicUser.properties.role).toEqual({
+      const: 'admin',
+    });
+    expect(specification.components.schemas.AdminRegistration.required).toEqual([
+      'name',
+      'email',
+      'password',
+    ]);
+    expect(specification.components.schemas.AdminRegistration.additionalProperties).toBe(false);
+    expect(specification.components.schemas.AdminLogin.properties.password).not.toHaveProperty(
+      'minLength',
+      15,
+    );
+    expect(specification.components.schemas.AdminProfilePatch.properties).toEqual({
+      name: expect.any(Object),
+    });
+    expect(specification.components.schemas.AdminRecoveryVerify.properties.otp.pattern).toBe(
+      '^\\d{6}$',
+    );
+    expect(specification.paths['/api/v1/admin/auth/password'].put.parameters).toContainEqual(
+      expect.objectContaining({ $ref: '#/components/parameters/CsrfToken' }),
+    );
+    expect(specification.paths['/api/v1/admin/auth/register'].post.responses['409']).toBeDefined();
+    expect(specification.paths['/api/v1/admin/auth/register'].post.responses['403']).toBeDefined();
+    expect(specification.paths['/api/v1/admin/auth/login'].post.responses['429']).toBeDefined();
+    expect(
+      resolveLocalReference(
+        specification,
+        specification.paths['/api/v1/admin/auth/login'].post.responses['429'].$ref,
+      ).headers['Retry-After'],
+    ).toBeDefined();
+    expect(specification.paths['/api/v1/admin/auth/password/reset'].post.security).toEqual([
+      { AdminPreAuthCookie: [], AdminResetCookie: [] },
+    ]);
+    expect(specification.paths['/api/v1/admin/auth/logout'].post.requestBody.required).toBe(false);
+    expect(
+      specification.paths['/api/v1/admin/auth/csrf'].get['x-context-dependent-security'],
+    ).toBeDefined();
+    expect(specification.paths['/api/v1/admin/auth/refresh'].post.security).toEqual([
+      { AdminRefreshCookie: [] },
+    ]);
+    expect(specification.paths['/api/v1/admin/auth/login'].post.security).toEqual([
+      { AdminPreAuthCookie: [] },
+    ]);
+    expect(specification.paths['/api/v1/admin/users/me'].get.security).toEqual([
+      { AdminSessionCookie: [] },
+    ]);
+    expect(
+      resolveLocalReference(
+        specification,
+        specification.paths['/api/v1/admin/auth/register'].post.responses['403'].$ref,
+      )['x-error-codes'],
+    ).toContain('ADMIN_REGISTRATION_NOT_ALLOWED');
+    expect(
+      resolveLocalReference(
+        specification,
+        specification.paths['/api/v1/admin/auth/login'].post.responses['429'].$ref,
+      )['x-error-codes'],
+    ).toContain('RATE_LIMIT_EXCEEDED');
+    expect(
+      resolveLocalReference(
+        specification,
+        specification.paths['/api/v1/admin/auth/refresh'].post.responses['401'].$ref,
+      ).headers['Set-Cookie'],
+    ).toBeDefined();
+    expect(specification.components.schemas.AdminOtp.properties.otp.pattern).toBe('^\\d{6}$');
+    expect(specification.components.schemas.AdminResend.properties.challengeId.pattern).toBe(
+      '^[A-Za-z0-9_-]{32,128}$',
+    );
+    expect(
+      specification.paths['/api/v1/admin/auth/register'].post['x-rate-limit-policy'],
+    ).toContain('60-second resend cooldown');
+    expect(
+      specification.paths['/api/v1/admin/auth/password/reset/verify'].post['x-otp-policy'],
+    ).toContain('300 seconds');
+    expect(
+      specification.paths['/api/v1/admin/auth/login'].post.responses['401']['x-error-codes'],
+    ).toContain('AUTHENTICATION_FAILED');
+    expect(
+      specification.paths['/api/v1/admin/auth/csrf'].get.responses['403']['x-error-codes'],
+    ).toContain('CSRF_INVALID');
+  });
+
+  it('keeps the phased administrator completion inventory exact', async () => {
+    const specification = JSON.parse(await readFile(specificationPath, 'utf8'));
+    const operations = specOperations(specification);
+    const admin = operations.filter(({ path }) => path.startsWith('/api/v1/admin/'));
+    expect(operations).toHaveLength(177);
+    expect(admin).toHaveLength(101);
+    expect(
+      admin.filter(({ operation }) => operation['x-contract-status'] === 'complete'),
+    ).toHaveLength(15);
+    expect(
+      admin.filter(({ operation }) => operation['x-contract-status'] === 'inventory-only'),
+    ).toHaveLength(86);
+  });
+
   it('keeps customer and public contract completion evidence separate from route inventory', async () => {
     const specification = JSON.parse(await readFile(specificationPath, 'utf8'));
     const operations = specOperations(specification);
