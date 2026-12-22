@@ -9,7 +9,7 @@ test("customer source and image changes run customer checks only", () => {
       "Greenmince_FrontendCustomer/src/pages/home/HomePage.jsx",
       "Greenmince_FrontendCustomer/src/assets/images/home/hero.webp",
     ]),
-    { backend: false, customer: true },
+    { backend: false, customer: true, admin: false },
   );
 });
 
@@ -19,6 +19,7 @@ test("backend test changes run backend checks only", () => {
     {
       backend: true,
       customer: false,
+      admin: false,
     },
   );
 });
@@ -31,7 +32,7 @@ test("backend runtime, shared API contracts and workflow changes run both suites
   ])
     assert.deepEqual(
       classifyPaths([path]),
-      { backend: true, customer: true },
+      { backend: true, customer: true, admin: true },
       path,
     );
 });
@@ -41,13 +42,14 @@ test("documentation-only changes do not request expensive quality suites", () =>
     classifyPaths([
       "docs/business/10-step-33-customer-frontend-architecture.md",
     ]),
-    { backend: false, customer: false },
+    { backend: false, customer: false, admin: false },
   );
   assert.deepEqual(
     classifyPaths(["Greenmince_Backend/README.md", "README.md"]),
     {
       backend: false,
       customer: false,
+      admin: false,
     },
   );
 });
@@ -58,8 +60,21 @@ test("mixed changes combine suite requirements", () => {
       "Greenmince_Backend/tests/unit/orders/checkout.test.js",
       "Greenmince_FrontendCustomer/src/App.jsx",
     ]),
-    { backend: true, customer: true },
+    { backend: true, customer: true, admin: false },
   );
+});
+
+test("administrator-only and shared contract changes run the right suites", () => {
+  assert.deepEqual(classifyPaths(["Greenmince_FrontendAdmin/src/main.jsx"]), {
+    backend: false,
+    customer: false,
+    admin: true,
+  });
+  assert.deepEqual(classifyPaths(["docs/api/frontend-contracts.md"]), {
+    backend: true,
+    customer: true,
+    admin: true,
+  });
 });
 
 test("pull requests compare the complete base and head trees", () => {

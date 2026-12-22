@@ -25,12 +25,15 @@ export function comparisonForEvent(eventName, event) {
 export function classifyPaths(paths) {
   let backend = false;
   let customer = false;
+  let admin = false;
 
   for (const path of paths) {
     if (path.startsWith("Greenmince_FrontendCustomer/")) customer = true;
+    else if (path.startsWith("Greenmince_FrontendAdmin/")) admin = true;
     else if (path.startsWith("docs/api/")) {
       backend = true;
       customer = true;
+      admin = true;
     } else if (
       path === ".nvmrc" ||
       path.startsWith(".github/workflows/") ||
@@ -38,6 +41,7 @@ export function classifyPaths(paths) {
     ) {
       backend = true;
       customer = true;
+      admin = true;
     } else if (
       path.startsWith("Greenmince_Backend/tests/") ||
       path.startsWith("Greenmince_Backend/scripts/")
@@ -46,6 +50,7 @@ export function classifyPaths(paths) {
     } else if (path.startsWith("Greenmince_Backend/src/")) {
       backend = true;
       customer = true;
+      admin = true;
     } else if (
       path === "Greenmince_Backend/package.json" ||
       path === "Greenmince_Backend/package-lock.json" ||
@@ -55,16 +60,18 @@ export function classifyPaths(paths) {
     ) {
       backend = true;
       customer = true;
+      admin = true;
     } else if (path.startsWith("docs/") || path.endsWith(".md")) {
       // Business and design documents do not feed executable validation.
     } else {
       // Unknown root/shared inputs are treated conservatively.
       backend = true;
       customer = true;
+      admin = true;
     }
   }
 
-  return { backend, customer };
+  return { backend, customer, admin };
 }
 
 function git(args) {
@@ -87,7 +94,7 @@ async function main() {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   const comparison = comparisonForEvent(eventName, event);
   if (comparison?.full) {
-    writeOutputs({ backend: truth, customer: truth, detection_ok: truth });
+    writeOutputs({ backend: truth, customer: truth, admin: truth, detection_ok: truth });
     return;
   }
   if (!comparison)
@@ -122,6 +129,7 @@ async function main() {
   writeOutputs({
     backend: String(scope.backend),
     customer: String(scope.customer),
+    admin: String(scope.admin),
     detection_ok: truth,
   });
   console.log(
@@ -132,7 +140,7 @@ async function main() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   main().catch((error) => {
     try {
-      writeOutputs({ backend: truth, customer: truth, detection_ok: "false" });
+      writeOutputs({ backend: truth, customer: truth, admin: truth, detection_ok: "false" });
     } catch (outputError) {
       console.error(
         `Could not write conservative change outputs: ${outputError.message}`,
