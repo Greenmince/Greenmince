@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../../src/app.js';
+import { AUTH_POLICY } from '../../../src/constants/auth/auth.constants.js';
 import { createAuthService } from '../../../src/modules/auth/auth.service.js';
 import { createPreauthCsrfToken } from '../../../src/utils/auth/authTokens.js';
 import User from '../../../src/models/User.js';
@@ -98,7 +99,7 @@ suite('customer email authentication API on isolated replica set', () => {
       ].map((model) => model.init()),
     );
   });
-  beforeEach(async () => clearTestDatabase());
+  beforeEach(async () => clearTestDatabase({ preserveIndexes: true }));
   afterAll(async () => {
     if (mongoose.connection.readyState === 1) await clearTestDatabase();
     await disconnectTestDatabase();
@@ -404,6 +405,12 @@ suite('customer email authentication API on isolated replica set', () => {
   it('keeps known, unknown, and ineligible recovery responses neutral while issuing no usable unknown grant', async () => {
     const recoveryNow = new Date();
     const { app, emails } = buildTestApp(() => new Date(recoveryNow));
+    const rateLimitIndexes = await AuthRateLimit.collection.indexes();
+    expect(rateLimitIndexes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'auth_rate_limit_counter_unique', unique: true }),
+      ]),
+    );
     await User.create({
       name: 'Eligible Customer',
       email: 'eligible@example.in',
@@ -432,7 +439,7 @@ suite('customer email authentication API on isolated replica set', () => {
         .set('Cookie', `gm_customer_preauth=${cookie}`)
         .send({ email });
     const known = await requestRecovery('eligible@example.in');
-    const unknown = await requestRecovery('unknown@example.in');
+    const unknown = await requestRecovery('Unknown@Example.in');
     const ineligible = await requestRecovery('suspended@example.in');
     expect([known.status, unknown.status, ineligible.status]).toEqual([202, 202, 202]);
     expect(known.body.message).toBe(unknown.body.message);
@@ -442,6 +449,29 @@ suite('customer email authentication API on isolated replica set', () => {
     expect(emails).toHaveLength(1);
     expect(emails[0].to).toBe('eligible@example.in');
     expect(await User.exists({ emailNormalized: 'unknown@example.in' })).toBeNull();
+
+    const getEmailSendCounter = async (email) => {
+      const subjectDigest = createProtectedDigest({
+        secret: configuration.auth.rateLimitHmacKey,
+        purpose: 'auth-rate-limit-subject-v1',
+        fields: [email],
+      });
+      const filter = { scope: 'email', action: 'otp_send', subjectDigest };
+      return {
+        count: await AuthRateLimit.countDocuments(filter),
+        counter: await AuthRateLimit.findOne(filter).select('+subjectDigest'),
+      };
+    };
+    const initialCounters = await Promise.all([
+      getEmailSendCounter('eligible@example.in'),
+      getEmailSendCounter('unknown@example.in'),
+      getEmailSendCounter('suspended@example.in'),
+    ]);
+    expect(initialCounters.map(({ count, counter }) => [count, counter?.attemptCount])).toEqual([
+      [1, 1],
+      [1, 1],
+      [1, 1],
+    ]);
 
     const syntheticParent = await AuthChallenge.findOne({
       challengeId: unknown.body.data.recoveryChallengeId,
@@ -476,20 +506,32 @@ suite('customer email authentication API on isolated replica set', () => {
       }),
     ).toBe(0);
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      expect((await requestRecovery('unknown@example.in')).status).toBe(202);
+      const response = await requestRecovery('unknown@example.in');
+      expect(response.status, `unknown-email recovery request ${attempt + 2} of 5`).toBe(202);
     }
-    expect((await requestRecovery('unknown@example.in')).status).toBe(429);
-    const unknownEmailDigest = createProtectedDigest({
-      secret: configuration.auth.rateLimitHmacKey,
-      purpose: 'auth-rate-limit-subject-v1',
-      fields: ['unknown@example.in'],
-    });
-    const unknownEmailCounter = await AuthRateLimit.findOne({
-      scope: 'email',
-      action: 'otp_send',
-      subjectDigest: unknownEmailDigest,
-    }).select('+subjectDigest');
-    expect(unknownEmailCounter.attemptCount).toBe(5);
+    const counterAtLimit = await getEmailSendCounter('unknown@example.in');
+    const overLimitResponse = await requestRecovery('unknown@example.in');
+    const counterAfterLimit = await getEmailSendCounter('unknown@example.in');
+    expect(
+      counterAtLimit.count,
+      `the first ${AUTH_POLICY.OTP_EMAIL_SENDS_PER_HOUR} unknown-email attempts must share one counter; found ${counterAtLimit.count}`,
+    ).toBe(1);
+    expect(
+      counterAtLimit.counter?.attemptCount,
+      `counter must reach configured limit ${AUTH_POLICY.OTP_EMAIL_SENDS_PER_HOUR}`,
+    ).toBe(AUTH_POLICY.OTP_EMAIL_SENDS_PER_HOUR);
+    expect(
+      overLimitResponse.status,
+      `request ${AUTH_POLICY.OTP_EMAIL_SENDS_PER_HOUR + 1} must be rate-limited; persisted count before request was ${counterAtLimit.counter?.attemptCount ?? 'missing'}`,
+    ).toBe(429);
+    expect(counterAfterLimit.count).toBe(1);
+    expect(counterAfterLimit.counter?.attemptCount).toBe(AUTH_POLICY.OTP_EMAIL_SENDS_PER_HOUR);
+    expect(
+      await AuthChallenge.countDocuments({
+        purpose: 'recovery_parent',
+        emailNormalized: 'unknown@example.in',
+      }),
+    ).toBe(AUTH_POLICY.OTP_EMAIL_SENDS_PER_HOUR);
     expect(emails).toHaveLength(1);
     const unauthorizedReset = await agent
       .post('/api/v1/auth/password/reset')
