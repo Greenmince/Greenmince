@@ -186,13 +186,17 @@ export function createApp({
   const adminKitchenService = createAdminKitchenService();
   const adminReportsService = createAdminReportsService();
   const cancellationService = suppliedCancellationService ?? createCancellationService();
-  const catalogPublicService = createCatalogPublicService({ schedulingService: publicSchedulingService });
+  const catalogPublicService = createCatalogPublicService({
+    schedulingService: publicSchedulingService,
+  });
   const catalogMediaService = createCatalogMediaService({
     configuration,
     isPubliclyVisible: async (resourceType, resourceId, assetId) => {
       if (resourceType === 'category') {
         const categories = await catalogPublicService.listCategories();
-        return categories.some((category) => category.id === resourceId && category.image?.assetId === assetId);
+        return categories.some(
+          (category) => category.id === resourceId && category.image?.assetId === assetId,
+        );
       }
       if (resourceType === 'product') {
         const product = await catalogPublicService.getPublicProductById(resourceId);
@@ -225,7 +229,10 @@ export function createApp({
   if (configuration.AUTH_ENABLED && configuration.auth?.enabled) {
     app.use('/api/v1/auth', createAuthRoutes({ configuration, service: authService }));
     app.use('/api/v1/admin/auth', createAdminAuthRoutes({ configuration, service: authService }));
-    app.use('/api/v1/admin', createAdminCatalogRoutes({ configuration, mediaService: catalogMediaService }));
+    app.use(
+      '/api/v1/admin',
+      createAdminCatalogRoutes({ configuration, mediaService: catalogMediaService }),
+    );
     app.use('/api/v1/admin/scheduling', createAdminSchedulingRoutes({ configuration }));
     app.use(
       '/api/v1/admin/weekly-packages',
