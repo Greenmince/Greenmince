@@ -419,6 +419,15 @@ describe('backend-integrated customer homepage', () => {
     vi.stubGlobal(
       'fetch',
       successfulRoutes({
+        '/scheduling/status': envelope({
+          effectiveOrdering: {
+            state: 'open',
+            orderableNow: true,
+            message: 'Ordering is open for the returned schedule.',
+          },
+          newOrderAcceptance: 'accepting',
+          targetDeliveryDate: '2030-01-06',
+        }),
         '/scheduling/menu': envelope({
           deliveryDate: '2030-01-06',
           timeZone: 'Asia/Kolkata',
@@ -462,7 +471,7 @@ describe('backend-integrated customer homepage', () => {
     const mealHeading = await screen.findByRole('heading', { name: 'Vegetable breakfast bowl' });
     expect(mealHeading).toBeInTheDocument();
     expect(within(mealHeading.closest('article')).getByText(/6 Jan 2030/)).toBeInTheDocument();
-    expect(screen.getByText('Eligible')).toBeInTheDocument();
+    expect(await within(mealHeading.closest('article')).findByText('Eligible')).toBeInTheDocument();
     expect(screen.getByText(/Lunch: Lunch is not published/)).toBeInTheDocument();
     expect(screen.queryByText(/invented/i)).not.toBeInTheDocument();
   });

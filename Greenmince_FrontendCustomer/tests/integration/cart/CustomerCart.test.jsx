@@ -306,7 +306,9 @@ describe('unified customer cart', () => {
         </MemoryRouter>
       </Provider>,
     );
-    await user.click(await screen.findByRole('button', { name: 'Add to cart' }));
+    const addButton = await screen.findByRole('button', { name: 'Add to cart' });
+    await waitFor(() => expect(addButton).toBeEnabled());
+    await user.click(addButton);
     expect(screen.getByRole('dialog', { name: 'Confirm cart selection' })).toBeInTheDocument();
     expect(calls.some(({ url }) => url.pathname.endsWith('/cart/daily'))).toBe(false);
     await user.click(screen.getByRole('button', { name: 'Confirm and add' }));

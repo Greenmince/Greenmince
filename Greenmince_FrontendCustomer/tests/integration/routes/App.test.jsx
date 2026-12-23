@@ -27,11 +27,12 @@ describe('application routes', () => {
   beforeEach(() => {
     store.dispatch(baseApi.util.resetApiState());
     store.dispatch(sessionUnauthenticated());
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ success: false, message: 'Unauthenticated' }), {
-        status: 401,
-        headers: { 'content-type': 'application/json' },
-      }),
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ success: false, message: 'Unauthenticated' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
     );
   });
 
