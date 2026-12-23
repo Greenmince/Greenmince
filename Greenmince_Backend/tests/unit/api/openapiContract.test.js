@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import request from 'supertest';
 import { createApp } from '../../../src/app.js';
+import { createEnabledAuthConfiguration } from '../../fixtures/auth/enabledConfiguration.js';
 
 const specificationPath = fileURLToPath(
   new URL('../../../../docs/api/openapi.json', import.meta.url),
@@ -64,6 +66,20 @@ function resolveLocalReference(specification, reference) {
 }
 
 describe('OpenAPI runtime contract', () => {
+  it('declares the optional relative public URL added to registered catalog images', async () => {
+    const specification = JSON.parse(await readFile(specificationPath, 'utf8'));
+    const image = specification.components.schemas.CatalogImage;
+    expect(image.additionalProperties).toBe(false);
+    expect(image.properties.url).toMatchObject({
+      type: 'string',
+      pattern: '^/api/v1/catalog/media/gm_[0-9a-f-]{36}$',
+    });
+    expect(image.required ?? []).not.toContain('url');
+    expect(specification.paths['/api/v1/catalog/media/{assetId}'].get['x-cache-control']).toBe(
+      'public, max-age=0, must-revalidate',
+    );
+  });
+
   it('matches every explicitly registered auth-enabled method and mounted path', async () => {
     const specification = JSON.parse(await readFile(specificationPath, 'utf8'));
     const actual = registeredOperations(createApp({ configuration: configuration(true) }))
@@ -73,9 +89,22 @@ describe('OpenAPI runtime contract', () => {
       .map(({ method, path }) => `${method} ${path}`)
       .sort();
 
-    expect(actual).toHaveLength(177);
+    expect(actual).toHaveLength(184);
     expect(new Set(actual).size).toBe(actual.length);
     expect(documented).toEqual(actual);
+  });
+
+  it('registers the media upload and attachment routes in the actual application', async () => {
+    const app = createApp({ configuration: createEnabledAuthConfiguration() });
+    const actual = registeredOperations(app).map(({ method, path }) => `${method} ${path}`);
+
+    expect(actual).toContain('post /api/v1/admin/catalog/media');
+    expect(actual).toContain('post /api/v1/admin/catalog/media/:assetId/attachment');
+    expect(actual).toContain('delete /api/v1/admin/catalog/media/:assetId/attachment');
+
+    const response = await request(app).post('/api/v1/admin/catalog/media');
+    expect(response.status).toBe(401);
+    expect(response.body.code).not.toBe('ROUTE_NOT_FOUND');
   });
 
   it('documents the smaller public-only inventory when authentication is disabled', async () => {
@@ -84,8 +113,8 @@ describe('OpenAPI runtime contract', () => {
       .map(({ method, path }) => `${method} ${normalizeExpressPath(path)}`)
       .sort();
     const conditional = specification['x-conditional-route-registration'];
-    expect(actual).toHaveLength(16);
-    expect(conditional.authenticationEnabled.handlerCount).toBe(177);
+    expect(actual).toHaveLength(17);
+    expect(conditional.authenticationEnabled.handlerCount).toBe(184);
     expect(conditional.authenticationDisabled.handlerCount).toBe(actual.length);
     expect(conditional.authenticationDisabled.routes).toEqual(actual);
   });
@@ -320,18 +349,148 @@ describe('OpenAPI runtime contract', () => {
     ).toContain('CSRF_INVALID');
   });
 
+  it('verifies the 22 source-backed administrator catalog operations and concurrency rules', async () => {
+    const specification = JSON.parse(await readFile(specificationPath, 'utf8'));
+    const expected = [
+      ['post', '/api/v1/admin/categories', 'CatalogCategoryCreate'],
+      ['get', '/api/v1/admin/categories'],
+      ['get', '/api/v1/admin/categories/{categoryId}'],
+      ['patch', '/api/v1/admin/categories/{categoryId}', 'CatalogCategoryPatch'],
+      ['delete', '/api/v1/admin/categories/{categoryId}'],
+      ['patch', '/api/v1/admin/categories/{categoryId}/status', 'CatalogStatus'],
+      ['post', '/api/v1/admin/ingredients', 'CatalogIngredientCreate'],
+      ['get', '/api/v1/admin/ingredients'],
+      ['get', '/api/v1/admin/ingredients/{ingredientId}'],
+      ['patch', '/api/v1/admin/ingredients/{ingredientId}', 'CatalogIngredientPatch'],
+      ['delete', '/api/v1/admin/ingredients/{ingredientId}'],
+      ['patch', '/api/v1/admin/ingredients/{ingredientId}/status', 'CatalogStatus'],
+      ['post', '/api/v1/admin/products', 'CatalogProductCreate'],
+      ['get', '/api/v1/admin/products'],
+      ['get', '/api/v1/admin/products/{productId}'],
+      ['patch', '/api/v1/admin/products/{productId}', 'CatalogProductPatch'],
+      ['delete', '/api/v1/admin/products/{productId}'],
+      ['patch', '/api/v1/admin/products/{productId}/status', 'CatalogStatus'],
+      ['post', '/api/v1/admin/products/{productId}/variants', 'CatalogVariantCreate'],
+      ['patch', '/api/v1/admin/products/{productId}/variants/{variantId}', 'CatalogVariantPatch'],
+      ['delete', '/api/v1/admin/products/{productId}/variants/{variantId}'],
+      ['patch', '/api/v1/admin/products/{productId}/variants/{variantId}/status', 'CatalogStatus'],
+    ];
+    const names = new Set();
+    for (const [method, path, requestSchema] of expected) {
+      const operation = specification.paths[path]?.[method];
+      expect(operation, `${method.toUpperCase()} ${path}`).toBeDefined();
+      expect(operation['x-contract-status']).toBe('complete');
+      expect(operation['x-authentication-context']).toBe('administrator');
+      expect(operation['x-cache-control']).toBe('private, no-store');
+      expect(operation.operationId).toBeTruthy();
+      names.add(operation.operationId);
+      if (requestSchema) {
+        expect(operation.requestBody?.content?.['application/json']?.schema).toEqual({
+          $ref: `#/components/schemas/${requestSchema}`,
+        });
+      }
+      if (
+        ['patch', 'delete'].includes(method) ||
+        (method === 'post' && path.endsWith('/variants'))
+      ) {
+        expect(operation.parameters).toContainEqual(
+          expect.objectContaining({ name: 'If-Match', in: 'header', required: true }),
+        );
+        expect(operation.responses['428']).toBeDefined();
+      }
+      if (method !== 'get') {
+        expect(operation.parameters).toContainEqual(
+          expect.objectContaining({ $ref: '#/components/parameters/CsrfToken' }),
+        );
+      }
+      if (method !== 'get') expect(operation.responses['409']).toBeDefined();
+    }
+    expect(names.size).toBe(22);
+    expect(specification.components.schemas.CatalogProductCreate.required).toEqual([
+      'name',
+      'categoryId',
+      'type',
+    ]);
+    expect(specification.components.schemas.CatalogVariantCreate.properties.pricePaise).toEqual({
+      type: 'integer',
+      minimum: 1,
+      maximum: 10_000_000,
+    });
+    expect(
+      specification.components.schemas.CatalogIngredientCreate.properties.dimension.enum,
+    ).toEqual(['mass', 'volume', 'count']);
+  });
+
   it('keeps the phased administrator completion inventory exact', async () => {
     const specification = JSON.parse(await readFile(specificationPath, 'utf8'));
     const operations = specOperations(specification);
     const admin = operations.filter(({ path }) => path.startsWith('/api/v1/admin/'));
-    expect(operations).toHaveLength(177);
-    expect(admin).toHaveLength(101);
+    expect(operations).toHaveLength(184);
+    expect(admin).toHaveLength(107);
     expect(
       admin.filter(({ operation }) => operation['x-contract-status'] === 'complete'),
+    ).toHaveLength(43);
+    expect(
+      admin.filter(
+        ({ operation }) =>
+          operation['x-contract-status'] === 'complete' &&
+          operation['x-contract-source']?.includes('auth'),
+      ),
     ).toHaveLength(15);
     expect(
+      admin.filter(
+        ({ operation }) =>
+          operation['x-contract-status'] === 'complete' &&
+          operation['x-contract-source']?.includes('adminCatalog.routes.js'),
+      ),
+    ).toHaveLength(28);
+    expect(
       admin.filter(({ operation }) => operation['x-contract-status'] === 'inventory-only'),
-    ).toHaveLength(86);
+    ).toHaveLength(64);
+  });
+
+  it('documents the additive atomic product publication and initial category status', async () => {
+    const specification = JSON.parse(await readFile(specificationPath, 'utf8'));
+    const publication = specification.paths['/api/v1/admin/products/publish'].post;
+    expect(publication.operationId).toBe('adminPublishProduct');
+    expect(publication.parameters).toContainEqual(
+      expect.objectContaining({ name: 'Idempotency-Key', in: 'header', required: true }),
+    );
+    expect(publication.requestBody.content['application/json'].schema).toEqual({
+      $ref: '#/components/schemas/CatalogProductPublish',
+    });
+    expect(publication.responses['201']).toBeDefined();
+    expect(publication['x-concurrency']).toContain('idempotent replay');
+    expect(specification.components.schemas.CatalogProductPublish.allOf[1].required).toEqual([
+      'dietaryClassification',
+      'allergenInformation',
+      'variants',
+    ]);
+    expect(specification.components.schemas.CatalogCategoryCreate.properties.status.enum).toEqual([
+      'active',
+      'inactive',
+    ]);
+  });
+
+  it('documents staged media upload, versioned attachment, private preview, and public serving', async () => {
+    const specification = JSON.parse(await readFile(specificationPath, 'utf8'));
+    const upload = specification.paths['/api/v1/admin/catalog/media'].post;
+    expect(upload.requestBody.content['multipart/form-data'].schema.required).toEqual(['image']);
+    expect(upload.parameters).toContainEqual(
+      expect.objectContaining({ $ref: '#/components/parameters/CsrfToken' }),
+    );
+    expect(upload['x-business-error-codes']).toContain('INVALID_IMAGE_CONTENT');
+    const attach = specification.paths['/api/v1/admin/catalog/media/{assetId}/attachment'].post;
+    expect(attach.parameters).toContainEqual(
+      expect.objectContaining({ name: 'If-Match', required: true }),
+    );
+    expect(attach.requestBody.content['application/json'].schema.required).toEqual([
+      'resourceType',
+      'resourceId',
+    ]);
+    expect(
+      specification.paths['/api/v1/catalog/media/{assetId}'].get.responses['200'].content,
+    ).toHaveProperty('image/webp');
   });
 
   it('keeps customer and public contract completion evidence separate from route inventory', async () => {
@@ -340,7 +499,7 @@ describe('OpenAPI runtime contract', () => {
     const customerAndPublic = operations.filter(({ path }) => !path.startsWith('/api/v1/admin/'));
 
     // This scope count is an inventory cross-check; completion is checked operation by operation below.
-    expect(customerAndPublic).toHaveLength(76);
+    expect(customerAndPublic).toHaveLength(77);
     expect(
       customerAndPublic.every(({ operation }) => operation['x-contract-status'] === 'complete'),
     ).toBe(true);
@@ -355,7 +514,7 @@ describe('OpenAPI runtime contract', () => {
         `${method.toUpperCase()} ${path} success response`,
       ).toBeGreaterThan(0);
       for (const [status, response] of successResponses) {
-        const schema = response.content?.['application/json']?.schema;
+        const schema = Object.values(response.content ?? {})[0]?.schema;
         if (status === '204' || !response.content) continue;
         expect(schema, `${method.toUpperCase()} ${path} ${status} schema`).toBeDefined();
         expect(schema).not.toEqual({ $ref: '#/components/schemas/SuccessEnvelope' });

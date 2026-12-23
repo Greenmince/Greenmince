@@ -1,9 +1,11 @@
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import Category from '../../models/Category.js';
 import Ingredient from '../../models/Ingredient.js';
 import Product from '../../models/Product.js';
 import AuditLog from '../../models/AuditLog.js';
+import CatalogRequestReceipt from '../../models/CatalogRequestReceipt.js';
 import {
   CATALOG_LIMITS,
   CATALOG_STATUS,
@@ -19,6 +21,7 @@ import {
 import { fenceCatalogReferences } from '../../utils/catalog/catalogReferences.js';
 import { withCatalogTransaction } from '../../utils/catalog/catalogTransactions.js';
 import { AppError } from '../../utils/AppError.js';
+import { projectCatalogImage } from '../../utils/catalog/mediaUrl.js';
 
 const bad = (message, code = 'VALIDATION_ERROR', status = 400) =>
   new AppError(message, status, code);
@@ -27,6 +30,11 @@ const conflict = () =>
   new AppError('Catalog resource changed; reload and retry.', 409, 'CATALOG_CONFLICT');
 const duplicate = () =>
   new AppError('A product with that name or slug already exists.', 409, 'DUPLICATE_RESOURCE');
+const isSlugCollision = (error) =>
+  error?.code === 11000 &&
+  (error.keyPattern?.slug === 1 ||
+    Object.hasOwn(error.keyValue ?? {}, 'slug') ||
+    /index:\s*slug_1/u.test(error.message ?? ''));
 function assertOrderingPolicy(product) {
   const requiredSlot = {
     breakfast: 'morning',
@@ -50,6 +58,17 @@ function assertOrderingPolicy(product) {
 const retentionMs = 365 * 86400000;
 const oid = (id) => new mongoose.Types.ObjectId(id);
 const actor = (request) => request.auth.user._id;
+const digest = (value) => createHash('sha256').update(value).digest('hex');
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
 const safeProduct = (doc, admin = true) => {
   const p = doc.toObject ? doc.toObject() : doc;
   const variant = (v) => ({
@@ -81,7 +100,7 @@ const safeProduct = (doc, admin = true) => {
     categoryId: String(p.categoryId),
     promotionalCategoryIds: (p.promotionalCategoryIds ?? []).map(String),
     type: p.type,
-    images: p.images ?? [],
+    images: (p.images ?? []).map(projectCatalogImage),
     dietaryClassification: p.dietaryClassification,
     orderingPolicy: p.orderingPolicy ?? 'regular',
     allowedDeliverySlots: p.allowedDeliverySlots ?? ['morning', 'noon', 'evening'],
@@ -390,9 +409,52 @@ function pageInfo(page, limit, totalItems) {
 
 export function createCatalogProductsService() {
   return {
-    async createProduct({ input, request }) {
+    async publishProduct({ input, request, idempotencyKey }) {
+      const administratorId = actor(request);
+      const operation = 'catalog.product.publish.create';
+      const keyDigest = digest(idempotencyKey);
+      const intentDigest = digest(canonicalJson(input));
+      const readReplay = async () => {
+        const previous = await CatalogRequestReceipt.findOne({
+          administratorId,
+          operation,
+          keyDigest,
+          expiresAt: { $gt: new Date() },
+        }).lean();
+        if (!previous) return null;
+        if (previous.intentDigest !== intentDigest) {
+          throw bad(
+            'This request key was already used for different product information.',
+            'IDEMPOTENCY_KEY_REUSED',
+            409,
+          );
+        }
+        return previous.outcome;
+      };
+      const replay = await readReplay();
+      if (replay) return replay;
+
       try {
         return await withCatalogTransaction(async (session) => {
+          const existing = await CatalogRequestReceipt.findOne({
+            administratorId,
+            operation,
+            keyDigest,
+            expiresAt: { $gt: new Date() },
+          })
+            .session(session)
+            .lean();
+          if (existing) {
+            if (existing.intentDigest !== intentDigest) {
+              throw bad(
+                'This request key was already used for different product information.',
+                'IDEMPOTENCY_KEY_REUSED',
+                409,
+              );
+            }
+            return existing.outcome;
+          }
+
           const slug = await allocateCatalogSlug(input.name, async (value) =>
             Boolean(await Product.exists({ slug: value }).session(session)),
           );
@@ -410,15 +472,16 @@ export function createCatalogProductsService() {
               : {}),
             normalizedName: normalizeCatalogName(input.name),
             slug,
-            status: 'inactive',
+            status: CATALOG_STATUS.ACTIVE,
             archivedAt: null,
-            createdBy: actor(request),
-            updatedBy: actor(request),
+            createdBy: administratorId,
+            updatedBy: administratorId,
             variants: [],
           });
-          for (const incoming of input.variants ?? []) {
-            const comp = await canonicalComposition(incoming.composition ?? [], session);
-            product.variants.push(variantFromInput(incoming, comp.normalized));
+          for (const incoming of input.variants) {
+            const compositionResult = await canonicalComposition(incoming.composition, session);
+            product.variants.push(variantFromInput(incoming, compositionResult.normalized));
+            product.variants.at(-1).status = CATALOG_STATUS.ACTIVE;
           }
           assertOrderingPolicy(product);
           if (
@@ -437,20 +500,106 @@ export function createCatalogProductsService() {
             session,
             ingredientIds,
             validateIngredientIds: ingredientIds,
+            requireActiveIngredientIds: ingredientIds,
           });
+          assertActiveInvariant(product);
           await product.save({ session });
           await appendAudit(
             session,
-            audit(request, 'product', product._id, 'created', [
-              ...new Set(['name', ...Object.keys(input), 'status']),
+            audit(request, 'product', product._id, 'published', [
+              ...new Set(['name', ...Object.keys(input), 'status', 'variants']),
             ]),
           );
-          return safeProduct(product);
+          const outcome = safeProduct(product);
+          await CatalogRequestReceipt.create(
+            [
+              {
+                administratorId,
+                operation,
+                keyDigest,
+                intentDigest,
+                resourceId: product._id,
+                outcome,
+                expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+              },
+            ],
+            { session },
+          );
+          return outcome;
         });
       } catch (error) {
+        const concurrentReplay = await readReplay();
+        if (concurrentReplay) return concurrentReplay;
         if (error?.code === 11000) throw duplicate();
         throw error;
       }
+    },
+    async createProduct({ input, request }) {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          return await withCatalogTransaction(async (session) => {
+            const slug = await allocateCatalogSlug(input.name, async (value) =>
+              Boolean(await Product.exists({ slug: value }).session(session)),
+            );
+            if (!slug)
+              throw bad('Unable to reserve a unique product slug.', 'SLUG_UNAVAILABLE', 409);
+            const product = new Product({
+              ...input,
+              ...(input.orderingPolicy && !input.allowedDeliverySlots
+                ? {
+                    allowedDeliverySlots: {
+                      breakfast: ['morning'],
+                      lunch: ['noon'],
+                      dinner: ['evening'],
+                    }[input.orderingPolicy] ?? ['morning', 'noon', 'evening'],
+                  }
+                : {}),
+              normalizedName: normalizeCatalogName(input.name),
+              slug,
+              status: 'inactive',
+              archivedAt: null,
+              createdBy: actor(request),
+              updatedBy: actor(request),
+              variants: [],
+            });
+            for (const incoming of input.variants ?? []) {
+              const comp = await canonicalComposition(incoming.composition ?? [], session);
+              product.variants.push(variantFromInput(incoming, comp.normalized));
+            }
+            assertOrderingPolicy(product);
+            if (
+              (product.promotionalCategoryIds ?? []).some(
+                (id) => String(id) === String(product.categoryId),
+              )
+            ) {
+              throw bad(
+                'Primary category cannot also be a promotional placement.',
+                'DUPLICATE_CATEGORY_PLACEMENT',
+              );
+            }
+            const ingredientIds = idsInVariants(product.variants);
+            await validateReferences({
+              product,
+              session,
+              ingredientIds,
+              validateIngredientIds: ingredientIds,
+            });
+            await product.save({ session });
+            await appendAudit(
+              session,
+              audit(request, 'product', product._id, 'created', [
+                ...new Set(['name', ...Object.keys(input), 'status']),
+              ]),
+            );
+            return safeProduct(product);
+          });
+        } catch (error) {
+          if (isSlugCollision(error) && attempt < 2) continue;
+          if (error?.code === 11000) throw duplicate();
+          throw error;
+        }
+      }
+      throw bad('Unable to reserve a unique product slug.', 'SLUG_UNAVAILABLE', 409);
     },
     async listProducts(query) {
       const page = query.page ?? 1;
@@ -518,6 +667,17 @@ export function createCatalogProductsService() {
             );
           const changes = { ...input };
           if (
+            p.status === 'active' &&
+            changes.allergenInformation?.status === 'unknown' &&
+            p.allergenInformation?.status === 'declared'
+          ) {
+            throw bad(
+              'An active product must keep its completed allergen assessment.',
+              'ALLERGEN_ASSESSMENT_REQUIRED',
+              409,
+            );
+          }
+          if (
             changes.orderAcceptanceEnabled === true &&
             !Object.hasOwn(changes, 'orderClosureReason')
           ) {
@@ -572,6 +732,17 @@ export function createCatalogProductsService() {
             throw bad(
               'A dietary classification is required before activating a product.',
               'DIETARY_CLASSIFICATION_REQUIRED',
+              409,
+            );
+          }
+          if (
+            status === 'active' &&
+            p.status !== 'active' &&
+            p.allergenInformation?.status !== 'declared'
+          ) {
+            throw bad(
+              'Complete the allergen assessment before publishing this product.',
+              'ALLERGEN_ASSESSMENT_REQUIRED',
               409,
             );
           }

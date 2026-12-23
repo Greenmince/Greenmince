@@ -16,6 +16,10 @@ const defaults = {
   RATE_LIMIT_MAX_REQUESTS: 300,
   SHUTDOWN_TIMEOUT_MS: 10000,
   AUTH_ENABLED: false,
+  MEDIA_STORAGE_ROOT: fileURLToPath(
+    new URL('../../../../Greenmince_Media/', import.meta.url),
+  ).replace(/[\\/]$/u, ''),
+  MEDIA_MAX_UPLOAD_BYTES: 5 * 1024 * 1024,
   auth: { enabled: false },
 };
 
@@ -35,11 +39,31 @@ describe('validateEnvironment', () => {
     expect(validateEnvironment({})).toEqual(defaults);
   });
 
+  it('rejects a relative media root so storage does not depend on process cwd', () => {
+    expect(() => validateEnvironment({ MEDIA_STORAGE_ROOT: 'uploads/catalog' })).toThrow(
+      expect.objectContaining({ invalidVariables: ['MEDIA_STORAGE_ROOT'] }),
+    );
+  });
+
   it('converts a valid PORT string to an integer', () => {
     const config = validateEnvironment({ PORT: '4321' });
 
     expect(config.PORT).toBe(4321);
     expect(Number.isInteger(config.PORT)).toBe(true);
+  });
+
+  it('resolves configurable media storage and bounds upload size', () => {
+    expect(
+      validateEnvironment({ MEDIA_STORAGE_ROOT: 'C:\\Greenmince-Media' }).MEDIA_STORAGE_ROOT,
+    ).toBe('C:\\Greenmince-Media');
+    expect(validateEnvironment({ MEDIA_MAX_UPLOAD_BYTES: '1048576' }).MEDIA_MAX_UPLOAD_BYTES).toBe(
+      1048576,
+    );
+    expect(() => validateEnvironment({ MEDIA_MAX_UPLOAD_BYTES: '21' })).toThrow(
+      expect.objectContaining({
+        invalidVariables: expect.arrayContaining(['MEDIA_MAX_UPLOAD_BYTES']),
+      }),
+    );
   });
 
   it.each([
@@ -158,6 +182,23 @@ describe('validateEnvironment', () => {
 
     expect(loadEnvironment({ environment, path: missingEnvPath })).toBe(environment);
     expect(environment).toEqual({ NODE_ENV: 'test', PORT: '4321' });
+  });
+
+  it('does not load dotenv when the explicit isolation flag is set', () => {
+    const environment = {
+      GREENMINCE_DISABLE_DOTENV: 'true',
+      SENTINEL: 'synthetic-only',
+    };
+    expect(
+      loadEnvironment({
+        environment,
+        path: fileURLToPath(new URL('../../.env.must-not-be-read', import.meta.url)),
+      }),
+    ).toBe(environment);
+    expect(environment).toEqual({
+      GREENMINCE_DISABLE_DOTENV: 'true',
+      SENTINEL: 'synthetic-only',
+    });
   });
 
   it('preserves complete synthetic auth input until one final startup validation', () => {

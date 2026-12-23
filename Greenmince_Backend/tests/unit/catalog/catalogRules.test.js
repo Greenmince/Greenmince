@@ -12,6 +12,7 @@ import {
   categoryUpdateSchema,
   ingredientCreateSchema,
   ingredientUpdateSchema,
+  validateCatalog,
 } from '../../../src/validations/catalog/catalogMasters.validation.js';
 import {
   createCatalogSlug,
@@ -92,9 +93,9 @@ describe('catalog normalization and exact measurement rules', () => {
 });
 
 describe('catalog master request schemas', () => {
-  it('rejects status, slug, version, image and administrator mass assignment', () => {
+  it('allows an explicit initial status while rejecting slug, version, image and administrator mass assignment', () => {
     expect(categoryCreateSchema.safeParse({ name: 'Breakfast', status: 'active' }).success).toBe(
-      false,
+      true,
     );
     expect(categoryCreateSchema.safeParse({ name: 'Breakfast', slug: 'breakfast' }).success).toBe(
       false,
@@ -108,6 +109,61 @@ describe('catalog master request schemas', () => {
     ).toBe(false);
     expect(categoryUpdateSchema.safeParse({ archivedAt: new Date() }).success).toBe(false);
     expect(ingredientUpdateSchema.safeParse({ dimension: 'volume' }).success).toBe(false);
+  });
+
+  it('reports strict unknown request fields instead of an unhelpful root-level validation error', () => {
+    let captured;
+    validateCatalog(categoryCreateSchema)(
+      { body: { name: 'Cut-Fruits', status: 'active', extra: true } },
+      {},
+      (error) => {
+        captured = error;
+      },
+    );
+    expect(captured).toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Invalid catalog request: extra.',
+    });
+  });
+
+  it('passes the exact owner-reported category request through the route validation middleware', () => {
+    const request = {
+      body: {
+        name: 'cut fruits',
+        status: 'active',
+        description: 'cut fruits',
+        displayOrder: 0,
+        customerVisible: true,
+        featured: false,
+        orderAcceptanceEnabled: true,
+        parentId: null,
+        presentationStyle: 'regular',
+        promotionalLabel: '',
+      },
+    };
+    let captured;
+    validateCatalog(categoryCreateSchema)(request, {}, (error) => {
+      captured = error;
+    });
+    expect(captured).toBeUndefined();
+    expect(request.validatedBody).toEqual(request.body);
+  });
+
+  it('identifies an invalid status field in the safe route validation response', () => {
+    let captured;
+    validateCatalog(categoryCreateSchema)(
+      { body: { name: 'cut fruits', status: 'enabled' } },
+      {},
+      (error) => {
+        captured = error;
+      },
+    );
+    expect(captured).toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Invalid catalog request: status.',
+    });
   });
 });
 

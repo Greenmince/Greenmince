@@ -9,7 +9,7 @@ import {
   publicSlugSchema,
   validateProductCatalog,
 } from '../../validations/catalog/catalogProducts.validation.js';
-export function createPublicCatalogRoutes({ service } = {}) {
+export function createPublicCatalogRoutes({ service, mediaService } = {}) {
   const router = Router();
   let catalogService = service;
   if (!catalogService) {
@@ -41,5 +41,14 @@ export function createPublicCatalogRoutes({ service } = {}) {
     validateProductCatalog(publicSlugSchema, 'params'),
     controller.getProduct,
   );
+  if (mediaService) {
+    router.get('/media/:assetId', async (request, response) => {
+      const result = await mediaService.getPublicMedia(request.params.assetId);
+      response.set('Cache-Control', 'public, max-age=0, must-revalidate');
+      response.set('X-Content-Type-Options', 'nosniff');
+      response.set('Cross-Origin-Resource-Policy', 'cross-origin');
+      response.type(result.contentType).send(result.bytes);
+    });
+  }
   return router;
 }

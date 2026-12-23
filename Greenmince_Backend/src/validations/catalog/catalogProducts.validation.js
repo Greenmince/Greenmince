@@ -127,6 +127,12 @@ const variantPatch = z
 const variantPath = z.object({ productId: oid, variantId: z.string().uuid() }).strict();
 const productPath = z.object({ productId: oid }).strict();
 const status = z.object({ status: z.enum(['active', 'inactive']) }).strict();
+const searchQuery = z
+  .string()
+  .max(CATALOG_LIMITS.search)
+  .trim()
+  .transform((value) => value || undefined)
+  .optional();
 const query = z
   .object({
     page: z
@@ -139,7 +145,7 @@ const query = z
       .regex(/^[1-9]\d{0,2}$/u)
       .transform(Number)
       .optional(),
-    search: z.string().trim().min(1).max(CATALOG_LIMITS.search).optional(),
+    search: searchQuery,
     categoryId: oid.optional(),
     type: z.enum(PRODUCT_TYPES).optional(),
     dietaryClassification: z.enum(DIETARY_CLASSIFICATIONS).optional(),
@@ -221,6 +227,38 @@ export const productCreateSchema = z
     validatePolicy(value, context);
     validatePlacements(value, context);
   });
+export const productPublishSchema = productCreateSchema.superRefine((value, context) => {
+  if (!value.dietaryClassification || value.dietaryClassification === 'unknown') {
+    context.addIssue({
+      code: 'custom',
+      path: ['dietaryClassification'],
+      message: 'Choose a dietary classification before publishing.',
+    });
+  }
+  if (value.allergenInformation?.status !== 'declared') {
+    context.addIssue({
+      code: 'custom',
+      path: ['allergenInformation', 'status'],
+      message: 'Complete the allergen assessment before publishing.',
+    });
+  }
+  if (!value.variants?.length) {
+    context.addIssue({
+      code: 'custom',
+      path: ['variants'],
+      message: 'Add at least one sellable size before publishing.',
+    });
+  }
+  value.variants?.forEach((item, index) => {
+    if (!item.composition?.length) {
+      context.addIssue({
+        code: 'custom',
+        path: ['variants', index, 'composition'],
+        message: 'Each published size requires ingredient composition.',
+      });
+    }
+  });
+});
 export const productUpdateSchema = z
   .object(productFields)
   .partial()
