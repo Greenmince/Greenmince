@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { createCatalogMastersController } from '../../controllers/catalog/catalogMasters.controller.js';
 import { createAuthMiddleware } from '../../middleware/auth/auth.middleware.js';
 import { createCatalogMastersService } from '../../modules/catalog/catalogMasters.service.js';
@@ -22,6 +23,7 @@ import {
   productCreateSchema,
   productIdSchema,
   productListQuerySchema,
+  productPublishSchema,
   productStatusSchema,
   productUpdateSchema,
   productVariantPathSchema,
@@ -30,19 +32,142 @@ import {
   variantUpdateSchema,
   validateProductCatalog,
 } from '../../validations/catalog/catalogProducts.validation.js';
+import { AppError } from '../../utils/AppError.js';
+import { createCatalogMediaService } from '../../modules/catalog/catalogMedia.service.js';
+import {
+  catalogMediaAttachmentSchema,
+  catalogMediaPathSchema,
+  catalogMediaRemovalSchema,
+} from '../../validations/catalog/catalogMedia.validation.js';
+import { sendSuccess } from '../../utils/successResponse.js';
 
-export function createAdminCatalogRoutes({ configuration, service } = {}) {
+function requirePublicationKey(request, _response, next) {
+  const key = request.get('Idempotency-Key');
+  if (typeof key !== 'string' || !/^[A-Za-z0-9._~-]{16,128}$/u.test(key)) {
+    next(
+      new AppError('A valid Idempotency-Key header is required.', 400, 'IDEMPOTENCY_KEY_REQUIRED'),
+    );
+    return;
+  }
+  request.idempotencyKey = key;
+  next();
+}
+
+export function createAdminCatalogRoutes({ configuration, service, mediaService } = {}) {
   const router = Router();
   const auth = createAuthMiddleware(configuration, 'admin');
   const catalog = service ?? createCatalogMastersService();
   const controller = createCatalogMastersController({ service: catalog });
   const products = createCatalogProductsController({ service: createCatalogProductsService() });
+  const media = mediaService ?? createCatalogMediaService({ configuration });
   const admin = (request, response, next) => {
     response.set('Cache-Control', 'private, no-store');
     response.set('Pragma', 'no-cache');
     return auth.admin(request, response, next);
   };
   const mutation = [admin, ...auth.csrf('session')];
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: configuration.MEDIA_MAX_UPLOAD_BYTES ?? 5 * 1024 * 1024,
+      files: 1,
+      fields: 0,
+      parts: 1,
+    },
+  });
+  const uploadImage = (request, response, next) => {
+    upload.single('image')(request, response, (error) => {
+      if (!error) return next();
+      if (error instanceof multer.MulterError) {
+        const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+        next(
+          new AppError(
+            tooLarge
+              ? `Image exceeds the ${Math.ceil((configuration.MEDIA_MAX_UPLOAD_BYTES ?? 5 * 1024 * 1024) / (1024 * 1024))} MiB upload limit.`
+              : 'Choose one image file using the image field.',
+            tooLarge ? 413 : 400,
+            tooLarge ? 'IMAGE_TOO_LARGE' : 'INVALID_IMAGE_UPLOAD',
+          ),
+        );
+        return;
+      }
+      next(error);
+    });
+  };
+
+  router.post('/catalog/media', ...mutation, uploadImage, async (request, response) => {
+    const result = await media.stageUpload({
+      file: request.file,
+      administratorId: request.auth.user._id,
+    });
+    return sendSuccess(response, {
+      statusCode: 201,
+      message: 'Image uploaded for this administrator.',
+      data: result,
+    });
+  });
+  router.get(
+    '/catalog/media/:assetId',
+    admin,
+    validateCatalog(catalogMediaPathSchema, 'params'),
+    async (request, response) => {
+      const result = await media.getAdministratorMedia(
+        request.validatedParams.assetId,
+        request.auth.user._id,
+      );
+      response.set('Cache-Control', 'private, no-store');
+      response.set('Cross-Origin-Resource-Policy', 'cross-origin');
+      response.type(result.contentType).send(result.bytes);
+    },
+  );
+  router.delete(
+    '/catalog/media/:assetId',
+    ...mutation,
+    validateCatalog(catalogMediaPathSchema, 'params'),
+    async (request, response) => {
+      await media.discardStaged({
+        assetId: request.validatedParams.assetId,
+        administratorId: request.auth.user._id,
+      });
+      return sendSuccess(response, { message: 'Temporary image discarded.' });
+    },
+  );
+  router.post(
+    '/catalog/media/:assetId/attachment',
+    ...mutation,
+    validateCatalog(catalogMediaPathSchema, 'params'),
+    requireIfMatch,
+    validateCatalog(catalogMediaAttachmentSchema),
+    async (request, response) => {
+      const result = await media.attach({
+        ...request.validatedBody,
+        assetId: request.validatedParams.assetId,
+        expectedVersion: request.expectedVersion,
+        request,
+        administratorId: request.auth.user._id,
+      });
+      response.set('ETag', `"${result.version}"`);
+      return sendSuccess(response, { message: 'Catalog image attached.', data: result });
+    },
+  );
+  router.delete(
+    '/catalog/media/:assetId/attachment',
+    ...mutation,
+    validateCatalog(catalogMediaPathSchema, 'params'),
+    requireIfMatch,
+    validateCatalog(catalogMediaRemovalSchema),
+    async (request, response) => {
+      const result = await media.detach({
+        ...request.validatedBody,
+        assetId: request.validatedParams.assetId,
+        expectedVersion: request.expectedVersion,
+        request,
+        administratorId: request.auth.user._id,
+      });
+      response.set('ETag', `"${result.version}"`);
+      return sendSuccess(response, { message: 'Catalog image removed.', data: result });
+    },
+  );
 
   router.post(
     '/categories',
@@ -128,6 +253,13 @@ export function createAdminCatalogRoutes({ configuration, service } = {}) {
     controller.archiveIngredient,
   );
 
+  router.post(
+    '/products/publish',
+    ...mutation,
+    requirePublicationKey,
+    validateProductCatalog(productPublishSchema),
+    products.publishProduct,
+  );
   router.post(
     '/products',
     ...mutation,

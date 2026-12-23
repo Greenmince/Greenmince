@@ -1,4 +1,8 @@
 import mongoose from 'mongoose';
+import sharp from 'sharp';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../../src/app.js';
@@ -9,6 +13,8 @@ import CatalogHierarchyFence from '../../../src/models/CatalogHierarchyFence.js'
 import AuditLog from '../../../src/models/AuditLog.js';
 import User from '../../../src/models/User.js';
 import AuthSession from '../../../src/models/auth/AuthSession.js';
+import CatalogRequestReceipt from '../../../src/models/CatalogRequestReceipt.js';
+import CatalogMedia from '../../../src/models/CatalogMedia.js';
 import { createEnabledAuthConfiguration } from '../../fixtures/auth/enabledConfiguration.js';
 import {
   assertRequiredAuthDatabase,
@@ -31,6 +37,7 @@ const enabled = Boolean(process.env.AUTH_TEST_MONGODB_URI);
 assertRequiredAuthDatabase();
 const suite = enabled ? describe : describe.skip;
 const configuration = createEnabledAuthConfiguration();
+const mediaRoot = join(tmpdir(), `greenmince-catalog-media-${process.pid}`);
 const origin = 'http://localhost:3000';
 const testModels = [
   Category,
@@ -40,11 +47,17 @@ const testModels = [
   AuditLog,
   User,
   AuthSession,
+  CatalogRequestReceipt,
+  CatalogMedia,
 ];
 
 function testApp(appConfiguration = configuration) {
   return createApp({
-    configuration: appConfiguration,
+    configuration: {
+      ...appConfiguration,
+      MEDIA_STORAGE_ROOT: mediaRoot,
+      MEDIA_MAX_UPLOAD_BYTES: 5 * 1024 * 1024,
+    },
     databaseConnected: () => true,
     startupReady: () => true,
     apiRateLimiter: (_request, _response, next) => next(),
@@ -141,6 +154,116 @@ suite('administrator catalog masters on isolated replica set', () => {
   afterAll(async () => {
     if (mongoose.connection.readyState === 1) await clearTestDatabase();
     await disconnectTestDatabase();
+    await rm(mediaRoot, { recursive: true, force: true });
+  });
+
+  it('creates an active visible empty category in one request and returns it publicly', async () => {
+    const principal = await makePrincipal();
+    const agent = request.agent(testApp());
+    const created = await asAdmin(agent, principal, 'post', '/api/v1/admin/categories').send({
+      name: 'Empty public category',
+      status: 'active',
+      customerVisible: true,
+    });
+
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({ status: 'active', customerVisible: true });
+    const publicResponse = await request(testApp()).get('/api/v1/catalog/categories');
+    expect(publicResponse.status).toBe(200);
+    expect(publicResponse.body.data.map(({ slug }) => slug)).toContain('empty-public-category');
+
+    const inactiveParent = await Category.create({
+      name: 'Inactive parent',
+      slug: 'inactive-parent',
+      status: 'inactive',
+      createdBy: principal.user._id,
+      updatedBy: principal.user._id,
+    });
+    await Category.create([
+      {
+        name: 'Hidden category',
+        slug: 'hidden-category',
+        status: 'active',
+        customerVisible: false,
+        createdBy: principal.user._id,
+        updatedBy: principal.user._id,
+      },
+      {
+        name: 'Archived category',
+        slug: 'archived-category',
+        status: 'active',
+        archivedAt: new Date(),
+        createdBy: principal.user._id,
+        updatedBy: principal.user._id,
+      },
+      {
+        name: 'Invalid child path',
+        slug: 'invalid-child-path',
+        parentId: inactiveParent._id,
+        status: 'active',
+        createdBy: principal.user._id,
+        updatedBy: principal.user._id,
+      },
+    ]);
+    const slugs = (await request(testApp()).get('/api/v1/catalog/categories')).body.data.map(
+      ({ slug }) => slug,
+    );
+    expect(slugs).toContain('empty-public-category');
+    expect(slugs).not.toContain('hidden-category');
+    expect(slugs).not.toContain('archived-category');
+    expect(slugs).not.toContain('inactive-parent');
+    expect(slugs).not.toContain('invalid-child-path');
+  });
+
+  it('publishes a composed product atomically and replays a matching publication key', async () => {
+    const principal = await makePrincipal();
+    const category = await Category.create({
+      name: 'Fresh produce',
+      slug: 'fresh-produce',
+      status: 'active',
+      createdBy: principal.user._id,
+      updatedBy: principal.user._id,
+    });
+    const ingredient = await Ingredient.create({
+      name: 'Carrot',
+      dimension: 'mass',
+      baseUnit: 'mg',
+      status: 'active',
+      createdBy: principal.user._id,
+      updatedBy: principal.user._id,
+    });
+    const agent = request.agent(testApp());
+    const intent = {
+      name: 'Cut carrot',
+      categoryId: String(category._id),
+      type: 'prepared_ingredient',
+      dietaryClassification: 'vegan',
+      allergenInformation: { status: 'declared', items: [] },
+      variants: [
+        {
+          name: '250 g',
+          amount: '250',
+          unit: 'g',
+          pricePaise: 3500,
+          composition: [{ ingredientId: String(ingredient._id), amount: '250', unit: 'g' }],
+        },
+      ],
+    };
+    const publish = () =>
+      asAdmin(agent, principal, 'post', '/api/v1/admin/products/publish')
+        .set('Idempotency-Key', 'catalog-publish-cut-carrot-0001')
+        .send(intent);
+    const first = await publish();
+    const replay = await publish();
+    expect(first.status).toBe(201);
+    expect(first.body.data).toMatchObject({ status: 'active', variants: [{ status: 'active' }] });
+    expect(replay.body.data.id).toBe(first.body.data.id);
+    expect(await Product.countDocuments({ slug: 'cut-carrot' })).toBe(1);
+    const changedIntent = await asAdmin(agent, principal, 'post', '/api/v1/admin/products/publish')
+      .set('Idempotency-Key', 'catalog-publish-cut-carrot-0001')
+      .send({ ...intent, name: 'Different product' });
+    expect(changedIntent.status).toBe(409);
+    expect(changedIntent.body.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
 
   it('enforces a two-level category tree and serializes competing hierarchy edits', async () => {
@@ -1845,7 +1968,7 @@ suite('administrator catalog masters on isolated replica set', () => {
       request(publicApp).get('/api/v1/catalog/products'),
       request(publicApp).get(`/api/v1/catalog/products/${product.slug}`),
     ]);
-    expect(categories.body.data).toEqual([]);
+    expect(categories.body.data.map(({ slug }) => slug)).toContain('malformed-public-catalog');
     expect(products.body.data).toEqual([]);
     expect(products.body.pagination).toMatchObject({ totalItems: 0, totalPages: 0 });
     expect(detail.status).toBe(404);
@@ -2023,5 +2146,92 @@ suite('administrator catalog masters on isolated replica set', () => {
           : true,
       ).toBe(true);
     }
+  });
+
+  it('stages, attaches, serves and removes local catalog media with ownership and version checks', async () => {
+    const principal = await makePrincipal();
+    const category = await Category.create({
+      name: 'Media test category',
+      slug: 'media-test-category',
+      status: 'active',
+      customerVisible: true,
+      createdBy: principal.user._id,
+      updatedBy: principal.user._id,
+    });
+    const agent = request.agent(testApp());
+    const imageBuffer = await sharp({
+      create: { width: 32, height: 24, channels: 3, background: { r: 20, g: 80, b: 40 } },
+    })
+      .png()
+      .toBuffer();
+    const uploaded = await asAdmin(agent, principal, 'post', '/api/v1/admin/catalog/media').attach(
+      'image',
+      imageBuffer,
+      {
+        filename: 'untrusted-original-name.png',
+        contentType: 'image/png',
+      },
+    );
+    expect(uploaded.status).toBe(201);
+    expect(uploaded.body.data).toMatchObject({ width: 32, height: 24, format: 'webp' });
+    const assetId = uploaded.body.data.assetId;
+    expect((await CatalogMedia.findOne({ assetId })).status).toBe('staged');
+
+    const denied = await request(testApp())
+      .get(`/api/v1/admin/catalog/media/${assetId}`)
+      .set('Origin', origin)
+      .set('Cookie', `${principal.cookie}=${principal.token}`);
+    expect(denied.status).toBe(200);
+    const otherAdministrator = await makePrincipal();
+    const otherPreview = await request(testApp())
+      .get(`/api/v1/admin/catalog/media/${assetId}`)
+      .set('Origin', origin)
+      .set('Cookie', `${otherAdministrator.cookie}=${otherAdministrator.token}`);
+    expect(otherPreview.status).toBe(404);
+    const badCsrf = await asAdmin(agent, principal, 'post', '/api/v1/admin/catalog/media', {
+      csrf: false,
+    }).attach('image', imageBuffer, { filename: 'image.png', contentType: 'image/png' });
+    expect(badCsrf.status).toBe(403);
+
+    const attached = await asAdmin(
+      agent,
+      principal,
+      'post',
+      `/api/v1/admin/catalog/media/${assetId}/attachment`,
+      { version: 0 },
+    ).send({
+      resourceType: 'category',
+      resourceId: String(category._id),
+      altText: 'Fresh category',
+    });
+    expect(attached.status).toBe(200);
+    expect(attached.body.data.version).toBe(1);
+    expect((await Category.findById(category._id)).image).toMatchObject({
+      assetId,
+      altText: 'Fresh category',
+      width: 32,
+      height: 24,
+      format: 'webp',
+    });
+    const publicImage = await request(testApp()).get(`/api/v1/catalog/media/${assetId}`);
+    expect(publicImage.status).toBe(200);
+    expect(publicImage.headers['content-type']).toContain('image/webp');
+    expect(publicImage.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
+    expect(publicImage.headers['x-content-type-options']).toBe('nosniff');
+    expect(publicImage.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(publicImage.body).toBeInstanceOf(Buffer);
+    expect((await CatalogMedia.findOne({ assetId })).status).toBe('attached');
+
+    const detached = await asAdmin(
+      agent,
+      principal,
+      'delete',
+      `/api/v1/admin/catalog/media/${assetId}/attachment`,
+      { version: 1 },
+    ).send({ resourceType: 'category', resourceId: String(category._id) });
+    expect(detached.status).toBe(200);
+    expect((await Category.findById(category._id)).image).toBeUndefined();
+    expect((await CatalogMedia.findOne({ assetId })).status).toBe('staged');
+    expect((await request(testApp()).get(`/api/v1/catalog/media/${assetId}`)).status).toBe(404);
   });
 });

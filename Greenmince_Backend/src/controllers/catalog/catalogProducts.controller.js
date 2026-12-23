@@ -3,6 +3,15 @@ import { sendSuccess } from '../../utils/successResponse.js';
 const setVersion = (response, value) => response.set('ETag', `"${value.version}"`);
 export function createCatalogProductsController({ service }) {
   return {
+    publishProduct: async (req, res) => {
+      const data = await service.publishProduct({
+        input: req.validatedBody,
+        request: req,
+        idempotencyKey: req.idempotencyKey,
+      });
+      setVersion(res, data);
+      return sendSuccess(res, { statusCode: 201, message: 'Product published', data });
+    },
     createProduct: async (req, res) => {
       const data = await service.createProduct({ input: req.validatedBody, request: req });
       setVersion(res, data);

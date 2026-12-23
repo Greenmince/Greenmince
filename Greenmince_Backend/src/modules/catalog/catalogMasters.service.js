@@ -15,6 +15,7 @@ import {
   fenceCategoryHierarchy,
   fenceCategoryReference,
 } from '../../utils/catalog/catalogReferences.js';
+import { projectCatalogImage } from '../../utils/catalog/mediaUrl.js';
 
 const retentionMs = 365 * 24 * 60 * 60 * 1000;
 const notFound = () => new AppError('Catalog resource not found.', 404, 'RESOURCE_NOT_FOUND');
@@ -73,7 +74,7 @@ function categoryProjection(document) {
     slug: value.slug,
     parentId: value.parentId ? String(value.parentId) : null,
     description: value.description,
-    image: value.image ?? null,
+    image: projectCatalogImage(value.image),
     presentationStyle: value.presentationStyle ?? 'regular',
     featured: value.featured ?? false,
     promotionalLabel: value.promotionalLabel ?? '',
@@ -343,13 +344,22 @@ export function createCatalogMastersService() {
                   'CATEGORY_DEPTH_EXCEEDED',
                 );
               }
+              if (
+                input.status === CATALOG_STATUS.ACTIVE &&
+                parent.status !== CATALOG_STATUS.ACTIVE
+              ) {
+                throw inUse(
+                  'Activate the parent category before creating an active child category.',
+                  'CATEGORY_REFERENCE_INVALID',
+                );
+              }
             }
             const [category] = await Category.create(
               [
                 {
                   ...input,
                   slug,
-                  status: CATALOG_STATUS.INACTIVE,
+                  status: input.status ?? CATALOG_STATUS.INACTIVE,
                   archivedAt: null,
                   createdBy: actorId,
                   updatedBy: actorId,

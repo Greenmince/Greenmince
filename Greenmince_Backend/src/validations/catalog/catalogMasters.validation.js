@@ -64,10 +64,16 @@ const pageSize = z
   .transform(Number)
   .pipe(z.number().int().max(CATALOG_LIMITS.maxPageSize));
 const booleanQuery = z.enum(['true', 'false']).transform((value) => value === 'true');
+const searchQuery = z
+  .string()
+  .max(CATALOG_LIMITS.search)
+  .trim()
+  .transform((value) => value || undefined)
+  .optional();
 const queryBase = z.object({
   page: pageNumber.optional(),
   limit: pageSize.optional(),
-  search: z.string().trim().min(1).max(CATALOG_LIMITS.search).optional(),
+  search: searchQuery,
   status: status.optional(),
   includeArchived: booleanQuery.optional(),
   sort: z.enum(['displayOrder', 'name', 'createdAt', 'featured']).optional(),
@@ -77,6 +83,7 @@ const queryBase = z.object({
 export const categoryCreateSchema = z
   .object({
     name: boundedName(CATALOG_LIMITS.categoryName),
+    status: status.optional(),
     description: optionalDescription,
     displayOrder,
     image: image.optional(),
@@ -173,9 +180,11 @@ export function validateCatalog(schema, location = 'body') {
     if (!result.success) {
       const fields = [
         ...new Set(
-          result.error.issues
-            .map((issue) => issue.path[0])
-            .filter((field) => typeof field === 'string'),
+          result.error.issues.flatMap((issue) => {
+            if (typeof issue.path[0] === 'string') return [issue.path[0]];
+            if (issue.code === 'unrecognized_keys') return issue.keys;
+            return [];
+          }),
         ),
       ];
       next(

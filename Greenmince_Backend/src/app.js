@@ -37,6 +37,7 @@ import {
 import { createComboOffersService } from './modules/combos/comboOffers.service.js';
 import { createCapacityLimitsService } from './modules/combos/capacityLimits.service.js';
 import { createCatalogPublicService } from './modules/catalog/catalogPublic.service.js';
+import { createCatalogMediaService } from './modules/catalog/catalogMedia.service.js';
 import { createSchedulingAdminService } from './modules/scheduling/schedulingAdmin.service.js';
 import { createSchedulingPublicService } from './modules/scheduling/schedulingPublic.service.js';
 import { createCustomerAddressesRoutes } from './routes/addresses/customerAddresses.routes.js';
@@ -185,6 +186,21 @@ export function createApp({
   const adminKitchenService = createAdminKitchenService();
   const adminReportsService = createAdminReportsService();
   const cancellationService = suppliedCancellationService ?? createCancellationService();
+  const catalogPublicService = createCatalogPublicService({ schedulingService: publicSchedulingService });
+  const catalogMediaService = createCatalogMediaService({
+    configuration,
+    isPubliclyVisible: async (resourceType, resourceId, assetId) => {
+      if (resourceType === 'category') {
+        const categories = await catalogPublicService.listCategories();
+        return categories.some((category) => category.id === resourceId && category.image?.assetId === assetId);
+      }
+      if (resourceType === 'product') {
+        const product = await catalogPublicService.getPublicProductById(resourceId);
+        return product?.images?.some((image) => image.assetId === assetId) ?? false;
+      }
+      return false;
+    },
+  });
   const adminOrdersService = createAdminOrdersService();
   const cancellationSchemas = {
     params: cancellationParamsSchema,
@@ -195,7 +211,8 @@ export function createApp({
   app.use(
     '/api/v1/catalog',
     createPublicCatalogRoutes({
-      service: createCatalogPublicService({ schedulingService: publicSchedulingService }),
+      service: catalogPublicService,
+      mediaService: catalogMediaService,
     }),
   );
   app.use('/api/v1/scheduling', createPublicSchedulingRoutes({ service: publicSchedulingService }));
@@ -208,7 +225,7 @@ export function createApp({
   if (configuration.AUTH_ENABLED && configuration.auth?.enabled) {
     app.use('/api/v1/auth', createAuthRoutes({ configuration, service: authService }));
     app.use('/api/v1/admin/auth', createAdminAuthRoutes({ configuration, service: authService }));
-    app.use('/api/v1/admin', createAdminCatalogRoutes({ configuration }));
+    app.use('/api/v1/admin', createAdminCatalogRoutes({ configuration, mediaService: catalogMediaService }));
     app.use('/api/v1/admin/scheduling', createAdminSchedulingRoutes({ configuration }));
     app.use(
       '/api/v1/admin/weekly-packages',

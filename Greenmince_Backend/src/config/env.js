@@ -1,9 +1,13 @@
 import dotenv from 'dotenv';
 import { z } from 'zod';
 import { fileURLToPath } from 'node:url';
+import { isAbsolute, resolve } from 'node:path';
 import { AuthConfigurationError, validateAuthConfiguration } from './auth/authConfig.js';
 
 const envFilePath = fileURLToPath(new URL('../../.env', import.meta.url));
+const defaultMediaStorageRoot = fileURLToPath(
+  new URL('../../../../Greenmince_Media/', import.meta.url),
+);
 const supportedLogLevels = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'];
 
 function parsePositiveInteger(value) {
@@ -133,6 +137,23 @@ const environmentSchema = z.object({
   RATE_LIMIT_MAX_REQUESTS: positiveIntegerSchema.default(300),
   SHUTDOWN_TIMEOUT_MS: positiveIntegerSchema.default(10000),
   AUTH_ENABLED: booleanSchema.default(false),
+  MEDIA_STORAGE_ROOT: z
+    .string()
+    .trim()
+    .min(1)
+    .refine(isAbsolute, 'MEDIA_STORAGE_ROOT must be an absolute path.')
+    .default(defaultMediaStorageRoot)
+    .transform((value) => resolve(value)),
+  MEDIA_MAX_UPLOAD_BYTES: z
+    .preprocess(
+      parsePositiveInteger,
+      z
+        .number()
+        .int()
+        .min(1024)
+        .max(20 * 1024 * 1024),
+    )
+    .default(5 * 1024 * 1024),
 });
 
 export class EnvironmentValidationError extends Error {
@@ -184,6 +205,7 @@ export function validateStartupEnvironment(environment) {
 }
 
 export function loadEnvironment({ environment = process.env, path = envFilePath } = {}) {
+  if (environment.GREENMINCE_DISABLE_DOTENV === 'true') return environment;
   const result = dotenv.config({ path, processEnv: environment, override: false });
 
   if (result.error && result.error.code !== 'ENOENT') {

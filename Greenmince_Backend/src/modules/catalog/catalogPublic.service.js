@@ -5,6 +5,7 @@ import Category from '../../models/Category.js';
 import { CATALOG_LIMITS } from '../../constants/catalog.constants.js';
 import { escapeRegex, normalizeCatalogName } from '../../utils/catalog/catalogRules.js';
 import { AppError } from '../../utils/AppError.js';
+import { projectCatalogImage } from '../../utils/catalog/mediaUrl.js';
 import { getNextBusinessDate } from '../../utils/scheduling/businessTime.js';
 
 const missing = () => new AppError('Catalog resource not found.', 404, 'RESOURCE_NOT_FOUND');
@@ -387,7 +388,7 @@ function publicProduct(p) {
       catalogAvailability: category.categoryPathOrderable ? 'available' : 'temporarily_unavailable',
     })),
     type: p.type,
-    images: p.images ?? [],
+    images: (p.images ?? []).map(projectCatalogImage),
     dietaryClassification: p.dietaryClassification,
     orderingPolicy: p.orderingPolicy ?? 'regular',
     allowedDeliverySlots: p.allowedDeliverySlots ?? ['morning', 'noon', 'evening'],
@@ -476,57 +477,31 @@ export function createCatalogPublicService({ schedulingService } = {}) {
   return {
     async listCategories({ now = new Date() } = {}) {
       return readConsistently(async () => {
-        const ids = await Product.aggregate([
-          ...eligibilityStages(),
-          ...(await withPublicMealVisibility([], now)),
-          {
-            $project: {
-              visiblePrimary: {
-                $cond: [
-                  '$primaryPathVisible',
-                  { $map: { input: '$primaryCategoryPath', as: 'category', in: '$$category._id' } },
-                  [],
-                ],
-              },
-              promotional: {
-                $reduce: {
-                  input: '$eligiblePromotionalCategories',
-                  initialValue: [],
-                  in: {
-                    $concatArrays: [
-                      '$$value',
-                      {
-                        $map: {
-                          input: '$$this.categoryPath',
-                          as: 'category',
-                          in: '$$category._id',
-                        },
-                      },
-                    ],
-                  },
-                },
-              },
-            },
-          },
-          { $project: { categoryIds: { $setUnion: ['$visiblePrimary', '$promotional'] } } },
-          { $unwind: '$categoryIds' },
-          { $group: { _id: '$categoryIds' } },
-        ]);
-        const categories = await Category.find({
-          _id: { $in: ids.map((x) => x._id) },
+        const all = await Category.find({
           status: 'active',
           archivedAt: null,
           customerVisible: { $ne: false },
         })
           .sort({ featured: -1, displayOrder: 1, _id: 1 })
           .lean();
+        const byId = new Map(all.map((category) => [String(category._id), category]));
+        const categories = all.filter((category) => {
+          let parentId = category.parentId ? String(category.parentId) : null;
+          let depth = 1;
+          while (parentId) {
+            if (depth >= CATALOG_LIMITS.categoryHierarchyDepth || !byId.has(parentId)) return false;
+            parentId = byId.get(parentId).parentId ? String(byId.get(parentId).parentId) : null;
+            depth += 1;
+          }
+          return true;
+        });
         return categories.map((c) => ({
           id: String(c._id),
           slug: c.slug,
           name: c.name,
           parentId: c.parentId ? String(c.parentId) : null,
           description: c.description,
-          image: c.image ?? null,
+          image: projectCatalogImage(c.image),
           presentationStyle: c.presentationStyle ?? 'regular',
           featured: c.featured ?? false,
           promotionalLabel: c.promotionalLabel ?? '',
