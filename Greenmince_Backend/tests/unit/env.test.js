@@ -1,4 +1,6 @@
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   EnvironmentValidationError,
@@ -53,9 +55,10 @@ describe('validateEnvironment', () => {
   });
 
   it('resolves configurable media storage and bounds upload size', () => {
-    expect(
-      validateEnvironment({ MEDIA_STORAGE_ROOT: 'C:\\Greenmince-Media' }).MEDIA_STORAGE_ROOT,
-    ).toBe('C:\\Greenmince-Media');
+    const mediaStorageRoot = resolve(tmpdir(), 'Greenmince-Media');
+    expect(validateEnvironment({ MEDIA_STORAGE_ROOT: mediaStorageRoot }).MEDIA_STORAGE_ROOT).toBe(
+      mediaStorageRoot,
+    );
     expect(validateEnvironment({ MEDIA_MAX_UPLOAD_BYTES: '1048576' }).MEDIA_MAX_UPLOAD_BYTES).toBe(
       1048576,
     );

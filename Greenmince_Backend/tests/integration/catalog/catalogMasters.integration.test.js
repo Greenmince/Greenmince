@@ -254,11 +254,23 @@ suite('administrator catalog masters on isolated replica set', () => {
         .set('Idempotency-Key', 'catalog-publish-cut-carrot-0001')
         .send(intent);
     const first = await publish();
-    const replay = await publish();
     expect(first.status).toBe(201);
+    const replay = await publish();
     expect(first.body.data).toMatchObject({ status: 'active', variants: [{ status: 'active' }] });
     expect(replay.body.data.id).toBe(first.body.data.id);
     expect(await Product.countDocuments({ slug: 'cut-carrot' })).toBe(1);
+    const receipt = await CatalogRequestReceipt.findOne({
+      administratorId: principal.user._id,
+      operation: 'catalog.product.publish.create',
+    }).lean();
+    expect(receipt.resourceId.toString()).toBe(first.body.data.id);
+    expect(receipt.outcome.id).toBe(first.body.data.id);
+    expect(
+      await AuditLog.countDocuments({
+        eventName: 'catalog.product.published',
+        targetId: first.body.data.id,
+      }),
+    ).toBe(1);
     const changedIntent = await asAdmin(agent, principal, 'post', '/api/v1/admin/products/publish')
       .set('Idempotency-Key', 'catalog-publish-cut-carrot-0001')
       .send({ ...intent, name: 'Different product' });
@@ -411,6 +423,7 @@ suite('administrator catalog masters on isolated replica set', () => {
       promotionalCategoryIds: [promotion.id],
       type: 'ready_to_eat',
       dietaryClassification: 'egg',
+      allergenInformation: { status: 'declared', items: [] },
       orderingPolicy: 'regular',
       allowedDeliverySlots: ['noon', 'evening'],
       featured: true,
@@ -1191,7 +1204,7 @@ suite('administrator catalog masters on isolated replica set', () => {
       categoryId: category.id,
       type: 'prepared_ingredient',
       dietaryClassification: 'vegetarian',
-      allergenInformation: { status: 'unknown', items: [] },
+      allergenInformation: { status: 'declared', items: [] },
       variants: [
         {
           name: 'One serving',
@@ -1739,6 +1752,7 @@ suite('administrator catalog masters on isolated replica set', () => {
       categoryId: String(category._id),
       type: 'meal',
       dietaryClassification: 'egg',
+      allergenInformation: { status: 'declared', items: [] },
       variants: ingredients.map((ingredient, index) => ({
         name: `Serving ${index + 1}`,
         amount: '1',

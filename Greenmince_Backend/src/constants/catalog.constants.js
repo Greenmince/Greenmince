@@ -165,6 +165,7 @@ export const CATALOG_AUDIT_EVENTS = Object.freeze([
   'catalog.ingredient.archived',
   'catalog.product.created',
   'catalog.product.updated',
+  'catalog.product.published',
   'catalog.product.activated',
   'catalog.product.deactivated',
   'catalog.product.archived',
