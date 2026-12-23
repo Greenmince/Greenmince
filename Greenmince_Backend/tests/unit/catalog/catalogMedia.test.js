@@ -76,6 +76,54 @@ describe('local catalog media upload', () => {
     expect((await sharp(stored).metadata()).format).toBe('webp');
   });
 
+  it.each([
+    ['jpeg', 'image/jpeg', 'sample.jpg'],
+    ['png', 'image/png', 'sample.png'],
+    ['webp', 'image/webp', 'sample.webp'],
+  ])('accepts valid %s input and emits a metadata-free WebP', async (format, mimetype, name) => {
+    const service = createCatalogMediaService({
+      configuration: { MEDIA_STORAGE_ROOT: root, MEDIA_MAX_UPLOAD_BYTES: 5 * 1024 * 1024 },
+      storage,
+    });
+    const buffer = await sharp({
+      create: { width: 31, height: 19, channels: 3, background: { r: 36, g: 75, b: 50 } },
+    })
+      .toFormat(format)
+      .toBuffer();
+
+    const result = await service.stageUpload({
+      file: { buffer, size: buffer.length, mimetype, originalname: name },
+      administratorId: '64a000000000000000000001',
+    });
+    const stored = await readFile(join(root, 'temporary', `${result.assetId}.webp`));
+    const metadata = await sharp(stored).metadata();
+
+    expect(result).toMatchObject({ width: 31, height: 19, format: 'webp' });
+    expect(metadata.format).toBe('webp');
+    expect(metadata.exif).toBeUndefined();
+    expect(metadata.icc).toBeUndefined();
+  });
+
+  it('applies EXIF orientation before storing the normalized image', async () => {
+    const service = createCatalogMediaService({
+      configuration: { MEDIA_STORAGE_ROOT: root, MEDIA_MAX_UPLOAD_BYTES: 5 * 1024 * 1024 },
+      storage,
+    });
+    const buffer = await sharp({
+      create: { width: 31, height: 19, channels: 3, background: { r: 36, g: 75, b: 50 } },
+    })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+
+    const result = await service.stageUpload({
+      file: { buffer, size: buffer.length, mimetype: 'image/jpeg', originalname: 'oriented.jpg' },
+      administratorId: '64a000000000000000000001',
+    });
+
+    expect(result).toMatchObject({ width: 19, height: 31, format: 'webp' });
+  });
+
   it('rejects disguised non-image content and oversized files', async () => {
     const service = createCatalogMediaService({
       configuration: { MEDIA_STORAGE_ROOT: root, MEDIA_MAX_UPLOAD_BYTES: 5 * 1024 * 1024 },
