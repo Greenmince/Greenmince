@@ -1,5 +1,8 @@
+import { lazy, Suspense, useState } from 'react';
+import { skipToken } from '@reduxjs/toolkit/query';
 import SafeFoodImage from '../common/SafeFoodImage.jsx';
 import StatusIndicator from '../common/StatusIndicator.jsx';
+import { useGetPublicProductDeliveryAvailabilityQuery } from '../../redux/api/schedulingApi.js';
 import { formatPaiseAsInr } from '../../utils/currency.js';
 import { formatBusinessDate } from '../../utils/businessDate.js';
 import { formatDeliverySlotWindow } from '../../utils/deliverySlots.js';
@@ -11,15 +14,25 @@ const dietaryLabels = {
   egg: 'Contains egg',
   unknown: 'Diet not specified',
 };
+const DailyMealCartAction = lazy(() => import('../cart/DailyMealCartAction.jsx'));
 
 export default function MealOfferingCard({ period, deliveryDate, offering }) {
+  const [showCartAction, setShowCartAction] = useState(false);
   const { product, variant, availability } = offering;
+  const currentAvailabilityQuery = useGetPublicProductDeliveryAvailabilityQuery(
+    product?.id && variant?.id && deliveryDate
+      ? { productId: product.id, variantId: variant.id, deliveryDate }
+      : skipToken,
+    { refetchOnFocus: true, refetchOnReconnect: true },
+  );
+  const currentAvailability = currentAvailabilityQuery.data;
   const image = Array.isArray(product.images) ? product.images[0] : null;
-  const eligible = availability?.eligible === true;
-  const eligibleSlots = Array.isArray(availability?.currentlyEligibleSlots)
-    ? availability.currentlyEligibleSlots
-    : [];
+  const eligible = currentAvailability?.eligible === true;
   const orderingClosesAt = availability?.orderingWindow?.closesAt;
+  const eligibleSlots = Array.isArray(currentAvailability?.eligibleSlots)
+    ? currentAvailability.eligibleSlots
+    : [];
+  const selectedSlot = eligibleSlots[0] || '';
   const closingLabel = orderingClosesAt
     ? new Intl.DateTimeFormat('en-IN', {
         dateStyle: 'medium',
@@ -66,7 +79,11 @@ export default function MealOfferingCard({ period, deliveryDate, offering }) {
             </p>
           </div>
           <StatusIndicator tone={eligible ? 'positive' : 'warning'}>
-            {eligible ? 'Eligible' : availability?.message || 'Not currently eligible'}
+            {eligible
+              ? 'Eligible'
+              : currentAvailabilityQuery.isError
+                ? 'Eligibility check unavailable'
+                : availability?.message || 'Not currently eligible'}
           </StatusIndicator>
         </div>
         <p className="mt-3 border-t border-line pt-3 text-xs text-ink/60">
@@ -86,9 +103,34 @@ export default function MealOfferingCard({ period, deliveryDate, offering }) {
           ) : null}
           {closingLabel ? <p>Backend ordering window closes: {closingLabel} IST</p> : null}
         </div>
-        <p className="mt-2 text-xs text-ink/55">
-          No purchase action is available yet. Cart integration is deferred to Step 33.7.
-        </p>
+        {eligible && selectedSlot && currentAvailability?.commercialRevision ? (
+          <div className="mt-3 grid gap-3 border-t border-line pt-3">
+            {!showCartAction ? (
+              <button
+                type="button"
+                onClick={() => setShowCartAction(true)}
+                className="min-h-11 rounded-lg border border-forest px-4 text-sm font-semibold text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+              >
+                Choose delivery and quantity
+              </button>
+            ) : (
+              <Suspense fallback={<p role="status">Loading cart selection controls</p>}>
+                <DailyMealCartAction
+                  product={product}
+                  variant={variant}
+                  deliveryDate={deliveryDate}
+                  eligibleSlots={eligibleSlots}
+                  commercialRevision={currentAvailability.commercialRevision}
+                  initialSlot={selectedSlot}
+                />
+              </Suspense>
+            )}
+          </div>
+        ) : (
+          <p className="mt-3 border-t border-line pt-3 text-xs text-ink/55">
+            No cart action is available because this menu selection is not currently orderable.
+          </p>
+        )}
       </div>
     </article>
   );

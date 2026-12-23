@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { skipToken } from '@reduxjs/toolkit/query';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
 import ContentContainer from '../../components/common/ContentContainer.jsx';
@@ -8,7 +9,16 @@ import QueryErrorState from '../../components/common/QueryErrorState.jsx';
 import SafeFoodImage from '../../components/common/SafeFoodImage.jsx';
 import StatusIndicator from '../../components/common/StatusIndicator.jsx';
 import { useGetPublicProductQuery } from '../../redux/api/catalogApi.js';
+import {
+  useGetHomepageOrderingStatusQuery,
+  useGetPublicProductDeliveryAvailabilityQuery,
+} from '../../redux/api/schedulingApi.js';
+import { useAddDailyCartLineMutation } from '../../redux/api/cartApi.js';
+import CartAddButton from '../../components/cart/CartAddButton.jsx';
 import { formatPaiseAsInr } from '../../utils/currency.js';
+import { formatDeliverySlot } from '../../utils/deliverySlots.js';
+import { formatBusinessDate } from '../../utils/businessDate.js';
+import { useSelector } from 'react-redux';
 
 function quantityLabel(quantity) {
   return quantity?.amount && quantity?.unit ? `${quantity.amount} ${quantity.unit}` : null;
@@ -29,6 +39,15 @@ export default function ProductDetailsPage() {
     refetchOnReconnect: true,
   });
   const [selection, setSelection] = useState({ slug, variantId: '' });
+  const [quantity, setQuantity] = useState('1');
+  const [requestedSlot, setRequestedSlot] = useState('');
+  const [addDaily] = useAddDailyCartLineMutation();
+  const session = useSelector((state) => state.session);
+  const statusQuery = useGetHomepageOrderingStatusQuery(undefined, {
+    pollingInterval: 60_000,
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
+  });
   const variants = Array.isArray(product?.variants) ? product.variants : [];
   const selectedId =
     selection.slug === slug && variants.some((variant) => variant.id === selection.variantId)
@@ -36,7 +55,22 @@ export default function ProductDetailsPage() {
       : variants[0]?.id;
   const selected = variants.find((variant) => variant.id === selectedId) ?? variants[0];
   const image = Array.isArray(product?.images) ? product.images[0] : null;
-
+  const availabilityQuery = useGetPublicProductDeliveryAvailabilityQuery(
+    selected && statusQuery.data?.targetDeliveryDate
+      ? {
+          productId: product?.id,
+          variantId: selected.id,
+          deliveryDate: statusQuery.data.targetDeliveryDate,
+        }
+      : skipToken,
+    { refetchOnFocus: true, refetchOnReconnect: true },
+  );
+  const eligibleSlots = Array.isArray(availabilityQuery.data?.eligibleSlots)
+    ? availabilityQuery.data.eligibleSlots
+    : [];
+  const effectiveSlot = eligibleSlots.includes(requestedSlot)
+    ? requestedSlot
+    : eligibleSlots[0] || '';
   if (!validSlug)
     return (
       <ContentContainer className="py-12">
@@ -173,17 +207,73 @@ export default function ProductDetailsPage() {
                 ? orderingAvailability.message || 'Not currently eligible under the schedule.'
                 : 'Final date, slot and capacity eligibility is confirmed before ordering.'}
           </p>
-          <button
-            type="button"
-            disabled
-            className="mt-6 min-h-12 w-full cursor-not-allowed rounded-lg bg-forest px-5 font-semibold text-white opacity-60 sm:w-auto"
-            aria-describedby="cart-coming-later"
-          >
-            Add to cart
-          </button>
-          <p id="cart-coming-later" className="mt-2 text-xs text-ink/60">
-            Cart ordering will be available in a later step.
-          </p>
+          {eligibleSlots.length ? (
+            <div className="mt-6 grid max-w-md gap-3">
+              <label className="grid gap-1 text-sm font-semibold">
+                Delivery date (IST)
+                <span className="min-h-11 rounded-lg border border-line bg-sage/40 px-3 py-2 font-normal">
+                  {statusQuery.data?.targetDeliveryDate}
+                </span>
+              </label>
+              <label className="grid gap-1 text-sm font-semibold">
+                Delivery slot
+                <select
+                  value={effectiveSlot}
+                  onChange={(event) => setRequestedSlot(event.target.value)}
+                  className="min-h-11 rounded-lg border border-line bg-surface px-3"
+                >
+                  {eligibleSlots.map((slot) => (
+                    <option key={slot} value={slot}>
+                      {formatDeliverySlot(slot)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid max-w-36 gap-1 text-sm font-semibold">
+                Quantity
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  step="1"
+                  value={quantity}
+                  onChange={(event) => setQuantity(event.target.value)}
+                  className="min-h-11 rounded-lg border border-line px-3"
+                />
+              </label>
+              <CartAddButton
+                disabled={
+                  !available ||
+                  availabilityQuery.data?.eligible !== true ||
+                  !effectiveSlot ||
+                  !Number.isInteger(Number(quantity)) ||
+                  Number(quantity) < 1 ||
+                  Number(quantity) > 100
+                }
+                description={`${product.name}, ${selected.name}, quantity ${quantity}, ${formatBusinessDate(availabilityQuery.data?.deliveryDate) || 'backend next delivery date'}, ${formatDeliverySlot(effectiveSlot)}.`}
+                onAdd={(cart, idempotencyKey) =>
+                  addDaily({
+                    customerId: session.user?.id || session.user?._id,
+                    cart,
+                    idempotencyKey,
+                    productId: product.id,
+                    variantId: selected.id,
+                    slot: effectiveSlot,
+                    quantity: Number(quantity),
+                    commercialRevision: availabilityQuery.data.commercialRevision,
+                  }).unwrap()
+                }
+              />
+            </div>
+          ) : (
+            <p className="mt-6 text-sm text-ink/65" role="status">
+              {availabilityQuery.isLoading || statusQuery.isLoading
+                ? 'Checking current date and delivery eligibility…'
+                : availabilityQuery.isError
+                  ? 'Current product availability could not be confirmed. Refresh and try again.'
+                  : 'No supported delivery slot is currently eligible for this variant.'}
+            </p>
+          )}
         </div>
       </article>
     </ContentContainer>

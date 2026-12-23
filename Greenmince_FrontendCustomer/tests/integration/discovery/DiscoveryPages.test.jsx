@@ -51,6 +51,15 @@ describe('customer discovery routes', () => {
       if (url.pathname === '/api/v1/scheduling/status') {
         return json(response({ targetDeliveryDate: '2030-01-04' }));
       }
+      if (url.pathname === '/api/v1/scheduling/availability/p1/v1') {
+        return json(
+          response({
+            eligible: true,
+            eligibleSlots: ['morning'],
+            commercialRevision: 'a'.repeat(64),
+          }),
+        );
+      }
       expect(url.pathname).toBe('/api/v1/scheduling/menu');
       expect(url.searchParams.get('deliveryDate')).toBe('2030-01-04');
       return json(
@@ -79,7 +88,7 @@ describe('customer discovery routes', () => {
     expect(await screen.findByRole('heading', { name: 'Breakfast bowl' })).toBeInTheDocument();
     expect(screen.getByText('₹125')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Meal period' })).toHaveValue('breakfast');
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('lists weekly packages and exposes the actual package detail route', async () => {
@@ -173,9 +182,9 @@ describe('customer discovery routes', () => {
     await waitFor(() => expect(submitted?.selections).toHaveLength(5));
     expect(submitted.bookingSunday).toBe('2030-01-06');
     expect(submitted.selections.map((item) => item.deliveryDate)).toEqual(dates);
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'currently reports this selection as eligible',
-    );
+    expect(
+      await screen.findByText(/The backend currently reports this selection as eligible/u),
+    ).toBeInTheDocument();
   });
 
   it('keeps combo pagination controls and labels an empty public result honestly', async () => {

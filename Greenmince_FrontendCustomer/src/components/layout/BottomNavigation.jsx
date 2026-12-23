@@ -1,6 +1,7 @@
-import { House, ShoppingBag, Store, UserRound } from 'lucide-react';
+import { House, Store, UserRound } from 'lucide-react';
 import { Link } from 'react-router';
 import { useSelector } from 'react-redux';
+import CartBadgeLink from '../cart/CartBadgeLink.jsx';
 
 const itemClass =
   'flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] font-semibold text-ink/75';
@@ -23,14 +24,7 @@ export default function BottomNavigation() {
           <Store aria-hidden="true" className="size-5" />
           Shop
         </Link>
-        <span
-          className={`${itemClass} cursor-not-allowed text-ink/45`}
-          aria-label="Cart, available in a later step"
-          title="Cart functionality will be added in a later implementation step"
-        >
-          <ShoppingBag aria-hidden="true" className="size-5" />
-          Cart
-        </span>
+        <CartBadgeLink mobile bottom />
         <Link className={itemClass} to={accountPath}>
           <UserRound aria-hidden="true" className="size-5" />
           Account

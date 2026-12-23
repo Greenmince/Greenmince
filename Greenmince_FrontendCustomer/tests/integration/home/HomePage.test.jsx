@@ -450,6 +450,11 @@ describe('backend-integrated customer homepage', () => {
             dinner: { visible: false, eligible: false, offerings: [] },
           },
         }),
+        '/scheduling/availability/meal-1/meal-v1': envelope({
+          eligible: true,
+          eligibleSlots: ['morning'],
+          commercialRevision: 'a'.repeat(64),
+        }),
       }),
     );
     renderHomepage(createTestStore());

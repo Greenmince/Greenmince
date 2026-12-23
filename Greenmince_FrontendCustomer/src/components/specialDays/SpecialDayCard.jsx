@@ -1,8 +1,11 @@
+import { lazy, Suspense, useState } from 'react';
 import SafeFoodImage from '../common/SafeFoodImage.jsx';
 import StatusIndicator from '../common/StatusIndicator.jsx';
 import { formatBusinessDate } from '../../utils/businessDate.js';
 import { Link } from 'react-router';
 import { formatPaiseAsInr } from '../../utils/currency.js';
+
+const SpecialDayCartAction = lazy(() => import('../cart/SpecialDayCartAction.jsx'));
 
 function offeringLabel(offering) {
   const productName = offering.product?.name || 'Offering details unavailable';
@@ -15,7 +18,7 @@ function offeringLabel(offering) {
   return `${productName}${variantDetails ? ` — ${variantDetails}` : ''} · ${price}${available}`;
 }
 
-export default function SpecialDayCard({ evaluation, detailTo }) {
+export default function SpecialDayCard({ evaluation, detailTo, showCartActions = false }) {
   const event = evaluation.event;
   const offerings = Array.isArray(evaluation.offerings) ? evaluation.offerings : [];
   const dates = Array.isArray(event.deliveryDates) ? event.deliveryDates : [];
@@ -23,6 +26,35 @@ export default function SpecialDayCard({ evaluation, detailTo }) {
   const additionalDates = dates.slice(3);
   const shownOfferings = offerings.slice(0, 3);
   const additionalOfferings = offerings.slice(3);
+  const [selectedOffering, setSelectedOffering] = useState(null);
+
+  function offeringAction(offering) {
+    const key = `${offering.product?.id}-${offering.variant?.id}`;
+    const dateIsConfigured = dates.includes(event.eligibleDeliveryDate);
+    if (
+      !(detailTo || showCartActions) ||
+      event.orderable !== true ||
+      offering.orderable !== true ||
+      !dateIsConfigured
+    )
+      return null;
+    if (selectedOffering !== key) {
+      return (
+        <button
+          type="button"
+          onClick={() => setSelectedOffering(key)}
+          className="mt-2 min-h-11 rounded-lg border border-forest px-3 text-sm font-semibold text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+        >
+          Choose this event offering
+        </button>
+      );
+    }
+    return (
+      <Suspense fallback={<p role="status">Loading offering selection controls</p>}>
+        <SpecialDayCartAction event={event} offering={offering} />
+      </Suspense>
+    );
+  }
 
   return (
     <article className="flex h-full min-w-0 flex-col overflow-hidden rounded-[14px] border border-line bg-surface p-3">
@@ -81,6 +113,7 @@ export default function SpecialDayCard({ evaluation, detailTo }) {
               {shownOfferings.map((offering, index) => (
                 <li key={`${offering.product?.id}-${offering.variant?.id}-${index}`}>
                   {offeringLabel(offering)}
+                  {offeringAction(offering)}
                 </li>
               ))}
             </ul>
@@ -93,6 +126,7 @@ export default function SpecialDayCard({ evaluation, detailTo }) {
                   {additionalOfferings.map((offering, index) => (
                     <li key={`${offering.product?.id}-${offering.variant?.id}-${index}`}>
                       {offeringLabel(offering)}
+                      {offeringAction(offering)}
                     </li>
                   ))}
                 </ul>
@@ -101,8 +135,7 @@ export default function SpecialDayCard({ evaluation, detailTo }) {
           </div>
         ) : null}
         <p className="mt-auto pt-4 text-xs text-ink/55">
-          Dates and availability are supplied by Greenmince. Cart integration is deferred to Step
-          33.7.
+          Dates and availability are supplied by Greenmince.
         </p>
         {detailTo ? (
           <Link

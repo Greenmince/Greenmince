@@ -10,7 +10,7 @@ export default function CustomerLayout() {
         Skip to content
       </a>
       <SiteHeader />
-      <main id="main" className="w-full flex-1 pb-20 sm:pb-24 xl:pb-0">
+      <main id="main" className="main-with-bottom-nav w-full flex-1">
         <Outlet />
       </main>
       <SiteFooter />

@@ -1,6 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
+import { Provider } from 'react-redux';
+import { configureStore } from '@reduxjs/toolkit';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const queryMocks = vi.hoisted(() => ({ categories: vi.fn(), products: vi.fn(), product: vi.fn() }));
@@ -12,6 +14,8 @@ vi.mock('../../../src/redux/api/catalogApi.js', () => ({
 
 import ShopPage from '../../../src/pages/shop/ShopPage.jsx';
 import ProductDetailsPage from '../../../src/pages/shop/ProductDetailsPage.jsx';
+import { baseApi } from '../../../src/redux/api/baseApi.js';
+import sessionReducer from '../../../src/redux/slices/sessionSlice.js';
 
 const product = {
   id: 'p-1',
@@ -41,19 +45,42 @@ const product = {
 };
 
 function renderRoute(path, element = <ShopPage />) {
+  const store = configureStore({
+    reducer: { [baseApi.reducerPath]: baseApi.reducer, session: sessionReducer },
+    middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(baseApi.middleware),
+  });
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/shop" element={element} />
-        <Route path="/categories/:slug" element={element} />
-        <Route path="/products/:slug" element={<ProductDetailsPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <Provider store={store}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/shop" element={element} />
+          <Route path="/categories/:slug" element={element} />
+          <Route path="/products/:slug" element={<ProductDetailsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </Provider>,
   );
 }
 
 describe('customer shop and product details', () => {
   beforeEach(() => {
+    vi.unstubAllGlobals();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request) => {
+        const url = new URL(request.url);
+        if (url.pathname.endsWith('/scheduling/status')) {
+          return new Response(
+            JSON.stringify({ success: true, data: { targetDeliveryDate: '2030-01-04' } }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ success: true, data: { eligible: false, eligibleSlots: [] } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }),
+    );
     queryMocks.categories.mockReturnValue({
       data: [{ id: 'c-1', slug: 'greens', name: 'Greens' }],
     });

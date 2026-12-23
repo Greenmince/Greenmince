@@ -6,13 +6,13 @@ import {
   CookingPot,
   Gift,
   Search,
-  ShoppingBag,
   Sparkles,
   Store,
   UserRound,
 } from 'lucide-react';
 import { useSelector } from 'react-redux';
 import greenminceLogo from '../../assets/brand/greenmince-logo-optimized.webp';
+import CartBadgeLink from '../cart/CartBadgeLink.jsx';
 
 const discoveryLinks = [
   ['Shop', '/shop', Store],
@@ -93,13 +93,7 @@ export default function SiteHeader() {
             <UserRound aria-hidden="true" className="size-4" />
             Account
           </Link>
-          <span
-            className="inline-flex items-center gap-2 rounded-full border border-line px-3 py-2 text-xs text-ink/60"
-            title="Cart functionality will be added in a later implementation step"
-          >
-            <ShoppingBag aria-hidden="true" className="size-4" />
-            Cart · later step
-          </span>
+          <CartBadgeLink />
         </nav>
 
         <div className="flex items-center gap-2 xl:hidden">
@@ -164,13 +158,6 @@ export default function SiteHeader() {
             <span>Account</span>
             <ArrowUpRight aria-hidden="true" className="ml-auto size-4 text-ink/40" />
           </Link>
-          <p
-            className="mobile-navigation-link flex min-h-12 items-center gap-3 rounded-xl px-3 py-3 text-sm text-ink/55 sm:border-l sm:border-line"
-            aria-label="Cart will be available in a later step"
-          >
-            <ShoppingBag aria-hidden="true" className="size-[18px] shrink-0 text-forest/55" />
-            Cart will be available in a later step
-          </p>
         </div>
       </nav>
     </header>

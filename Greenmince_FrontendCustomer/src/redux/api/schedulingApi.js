@@ -13,8 +13,19 @@ export const schedulingApi = baseApi.injectEndpoints({
       }),
       keepUnusedDataFor: 30,
     }),
+    getPublicProductDeliveryAvailability: builder.query({
+      query: ({ productId, variantId, deliveryDate }) => ({
+        url: `/scheduling/availability/${encodeURIComponent(productId)}/${encodeURIComponent(variantId)}`,
+        params: deliveryDate ? { deliveryDate } : {},
+      }),
+      keepUnusedDataFor: 0,
+    }),
   }),
   overrideExisting: false,
 });
 
-export const { useGetHomepageOrderingStatusQuery, useGetNextDayMealMenuQuery } = schedulingApi;
+export const {
+  useGetHomepageOrderingStatusQuery,
+  useGetNextDayMealMenuQuery,
+  useGetPublicProductDeliveryAvailabilityQuery,
+} = schedulingApi;

@@ -8,6 +8,7 @@ import MealOfferingCard from '../../components/meals/MealOfferingCard.jsx';
 import WeeklyPackageCard from '../../components/weeklyPackages/WeeklyPackageCard.jsx';
 import ComboOfferCard from '../../components/combos/ComboOfferCard.jsx';
 import SpecialDayCard from '../../components/specialDays/SpecialDayCard.jsx';
+import CartAddButton from '../../components/cart/CartAddButton.jsx';
 import StatusIndicator from '../../components/common/StatusIndicator.jsx';
 import { formatBusinessDate, isBusinessDateString } from '../../utils/businessDate.js';
 import { formatPaiseAsInr } from '../../utils/currency.js';
@@ -20,6 +21,10 @@ import {
   useGetHomepageOrderingStatusQuery,
   useGetNextDayMealMenuQuery,
 } from '../../redux/api/schedulingApi.js';
+import {
+  useAddWeeklyCartLineMutation,
+  useReviewWeeklyCartSelectionMutation,
+} from '../../redux/api/cartApi.js';
 import {
   useGetPublicWeeklyPackagesQuery,
   useGetPublicWeeklyPackageQuery,
@@ -34,6 +39,7 @@ import {
   useGetPublicSpecialDaysQuery,
   useGetPublicSpecialDayQuery,
 } from '../../redux/api/specialDaysApi.js';
+import useCustomerCartAccess from '../../components/cart/useCustomerCartAccess.js';
 
 const periods = ['breakfast', 'lunch', 'dinner'];
 const periodLabels = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner' };
@@ -163,8 +169,8 @@ export function DailyMealsPage() {
               : `No ${periodLabels[period].toLowerCase()} offerings for this date`
           }
         >
-          The menu service has not returned a customer-visible offering for this selection. Try The
-          regular menu API accepts the backend-selected next delivery date only.
+          The menu service has not returned a customer-visible offering for this selection. The menu
+          API accepts the backend-supported next delivery date only.
         </EmptyState>
       ) : null}
       {!query.isLoading && !query.isError && shown.length > 0 ? (
@@ -237,6 +243,7 @@ export function WeeklyPackagesPage() {
 
 export function WeeklyPackageDetailsPage() {
   const { packageId } = useParams();
+  const { session, customerId, requireCustomer } = useCustomerCartAccess();
   const validId = uuidPattern.test(packageId || '');
   const query = useGetPublicWeeklyPackageQuery(packageId, { skip: !validId, refetchOnFocus: true });
   const days = Array.isArray(query.data?.days) ? query.data.days : emptyArray;
@@ -250,6 +257,10 @@ export function WeeklyPackageDetailsPage() {
   const [selectionState, setSelectionState] = useState({ scope: '', values: {} });
   const selected = selectionState.scope === selectionScope ? selectionState.values : emptySelection;
   const [checkEligibility, result] = useCheckWeeklyPackageEligibilityMutation();
+  const [reviewCartSelection, cartReviewResult] = useReviewWeeklyCartSelectionMutation();
+  const [addWeekly] = useAddWeeklyCartLineMutation();
+  const [packageQuantity, setPackageQuantity] = useState('1');
+  const [cartReview, setCartReview] = useState(null);
   const selections = useMemo(
     () =>
       days.map((day) => ({
@@ -275,6 +286,22 @@ export function WeeklyPackageDetailsPage() {
     selections,
   });
   const [checkedKey, setCheckedKey] = useState('');
+
+  async function reviewForCart() {
+    if (!requireCustomer()) return;
+    setCartReview(null);
+    try {
+      const current = await reviewCartSelection({
+        packageId,
+        bookingSunday: evaluation.bookingSunday,
+        selections,
+      }).unwrap();
+      if (current.packageEligible && current.selection?.eligible)
+        setCartReview({ key: selectionKey, data: current });
+    } catch {
+      setCartReview(null);
+    }
+  }
   return (
     <DiscoveryFrame
       title={evaluation?.package?.name || 'Weekly package details'}
@@ -406,10 +433,72 @@ export function WeeklyPackageDetailsPage() {
               . This check does not reserve capacity or add anything to a cart.
             </p>
           ) : null}
-          <p className="mt-4 border-t border-line pt-4 text-xs text-ink/55">
-            No cart action is available yet. Step 33.7 will receive package ID, booking Sunday, and
-            the five delivery date/product/variant selections.
-          </p>
+          <div className="mt-5 grid gap-3 border-t border-line pt-4">
+            <label className="grid max-w-36 gap-1 text-sm font-semibold">
+              Package quantity
+              <input
+                type="number"
+                min="1"
+                max="10"
+                step="1"
+                value={packageQuantity}
+                onChange={(event) => {
+                  setPackageQuantity(event.target.value);
+                  setCartReview(null);
+                }}
+                className="min-h-11 rounded-lg border border-line px-3"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={!complete || session.status === 'unknown' || cartReviewResult.isLoading}
+              onClick={reviewForCart}
+              className="min-h-11 rounded-lg border border-forest px-4 font-semibold text-forest disabled:opacity-50"
+            >
+              {cartReviewResult.isLoading ? 'Reviewing package…' : 'Review package for cart'}
+            </button>
+            {session.status === 'unknown' ? (
+              <p role="status" className="text-xs text-ink/65">
+                Restoring your sign-in status.
+              </p>
+            ) : null}
+            {cartReview?.key === selectionKey ? (
+              <p role="status" className="text-sm text-ink/70">
+                Current independently configured package price:{' '}
+                {formatPaiseAsInr(cartReview.data.pricePaise) ?? 'Price unavailable'}. All five
+                selected days remain one package.
+              </p>
+            ) : null}
+            <CartAddButton
+              disabled={
+                cartReview?.key !== selectionKey ||
+                !cartReview.data?.packageEligible ||
+                !cartReview.data?.selection?.eligible ||
+                !Number.isInteger(Number(packageQuantity)) ||
+                Number(packageQuantity) < 1 ||
+                Number(packageQuantity) > 10
+              }
+              description={`${evaluation.package.name}, ${packageQuantity} package(s), five backend-returned delivery days, current package price ${formatPaiseAsInr(cartReview?.data?.pricePaise) ?? 'unavailable'}.`}
+              onAdd={(cart, idempotencyKey) =>
+                addWeekly({
+                  customerId,
+                  cart,
+                  idempotencyKey,
+                  packageId,
+                  bookingSunday: evaluation.bookingSunday,
+                  selections: cartReview.data.reviewedSelections,
+                  quantity: Number(packageQuantity),
+                  packageRevision: cartReview.data.commercialRevision,
+                }).unwrap()
+              }
+            />
+            {cartReviewResult.isError ? (
+              <p role="alert" className="text-sm text-error">
+                The backend could not confirm this complete package selection. Review the returned
+                schedule and try again.
+              </p>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </DiscoveryFrame>
@@ -767,7 +856,7 @@ export function SpecialDayDetailsPage() {
       ) : null}
       {query.data ? (
         <div className="mt-5 max-w-3xl">
-          <SpecialDayCard evaluation={query.data} />
+          <SpecialDayCard evaluation={query.data} showCartActions />
           <dl className="mt-4 grid gap-2 rounded-xl border border-line bg-surface p-4 text-sm sm:grid-cols-2">
             <div>
               <dt className="font-semibold">Visible from</dt>

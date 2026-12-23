@@ -14,6 +14,7 @@ const VerifyPage = lazy(() => import('../pages/auth/VerifyPage.jsx'));
 const ForgotPasswordPage = lazy(() => import('../pages/auth/ForgotPasswordPage.jsx'));
 const ResetPasswordPage = lazy(() => import('../pages/auth/ResetPasswordPage.jsx'));
 const CustomerAreaPage = lazy(() => import('../pages/account/CustomerAreaPage.jsx'));
+const CartPage = lazy(() => import('../pages/cart/CartPage.jsx'));
 const ShopPage = lazy(() => import('../pages/shop/ShopPage.jsx'));
 const ProductDetailsPage = lazy(() => import('../pages/shop/ProductDetailsPage.jsx'));
 const DailyMealsPage = lazy(() =>
@@ -77,6 +78,7 @@ export default function AppRoutes() {
               <Route path="account/recovery/reset" element={<ResetPasswordPage />} />
             </Route>
             <Route element={<ProtectedRoute />}>
+              <Route path="cart" element={<CartPage />} />
               <Route path="account/private" element={<CustomerAreaPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />

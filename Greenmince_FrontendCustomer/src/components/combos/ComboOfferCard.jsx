@@ -1,9 +1,12 @@
+import { lazy, Suspense, useState } from 'react';
 import SafeFoodImage from '../common/SafeFoodImage.jsx';
 import StatusIndicator from '../common/StatusIndicator.jsx';
 import { formatBusinessDate } from '../../utils/businessDate.js';
 import { formatPaiseAsInr } from '../../utils/currency.js';
 import { Link } from 'react-router';
 import { formatDeliverySlotWindow } from '../../utils/deliverySlots.js';
+
+const ComboCartAction = lazy(() => import('../cart/ComboCartAction.jsx'));
 
 function componentLabel(component) {
   const productName = component.product?.name || 'Product details unavailable';
@@ -21,6 +24,7 @@ export default function ComboOfferCard({ evaluation, detailTo }) {
   const visibleComponents = components.slice(0, 3);
   const additionalComponents = components.slice(3);
   const slotWindows = evaluation.deliveryWindows || {};
+  const [showCartAction, setShowCartAction] = useState(false);
   return (
     <article className="flex h-full min-w-0 flex-col overflow-hidden rounded-[14px] border border-line bg-surface p-3">
       <SafeFoodImage
@@ -95,9 +99,24 @@ export default function ComboOfferCard({ evaluation, detailTo }) {
           </p>
         </div>
         <p className="mt-3 text-xs text-ink/55">
-          Combo price and eligibility are supplied by Greenmince. Cart integration is deferred to
-          Step 33.7.
+          Combo price and eligibility are supplied by Greenmince. Components remain one commercial
+          selection.
         </p>
+        {evaluation.eligible === true && slots.length ? (
+          showCartAction ? (
+            <Suspense fallback={<p role="status">Loading combo selection controls</p>}>
+              <ComboCartAction evaluation={evaluation} />
+            </Suspense>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowCartAction(true)}
+              className="mt-3 min-h-11 rounded-lg border border-forest px-4 text-sm font-semibold text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+            >
+              Choose combo delivery
+            </button>
+          )
+        ) : null}
         {detailTo ? (
           <Link
             className="mt-3 inline-flex min-h-11 items-center font-semibold text-forest underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"

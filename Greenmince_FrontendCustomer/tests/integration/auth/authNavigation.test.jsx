@@ -92,6 +92,7 @@ describe('customer authentication destination and session navigation', () => {
       { pathname: '/account/login', state: { from: '/account/private?tab=security' } },
       '/account/private?tab=security',
     ],
+    [{ pathname: '/account/login', state: { from: '/cart' } }, '/cart'],
   ])('sends successful email login to its safe destination', async (entry, expectedPath) => {
     stubAuthenticationFetch();
     renderFlow(<SignInPage />, entry);
