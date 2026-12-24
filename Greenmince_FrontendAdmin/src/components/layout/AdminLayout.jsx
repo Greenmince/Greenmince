@@ -6,6 +6,8 @@ import {
   X,
   Leaf,
   LayoutDashboard,
+  FolderTree,
+  Carrot,
   UserRound,
   Boxes,
   CalendarDays,
@@ -24,7 +26,9 @@ import { useLogoutMutation } from '../../state/baseApi.js';
 
 const links = [
   ['Dashboard', '/', LayoutDashboard, true],
-  ['Catalog', '/catalog', Boxes],
+  ['Ingredients & Composition', '/catalog/ingredients', Carrot, true],
+  ['Categories', '/catalog/categories', FolderTree, true],
+  ['Products', '/catalog/products', Boxes, true],
   ['Scheduling and menus', '/scheduling', CalendarDays],
   ['Weekly packages', '/weekly-packages', Package],
   ['Special Days', '/special-days', Sun],

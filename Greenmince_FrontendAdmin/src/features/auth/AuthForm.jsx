@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useSelector } from 'react-redux';
+import { safeInternalPath } from '../../routing/safeInternalPath.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Dialog } from '../../components/common/Dialog.jsx';
 import { Field } from '../../components/common/Field.jsx';
@@ -101,7 +102,7 @@ export function AuthForm({ mode }) {
         login,
         stashCredential({ email: values.email, password: values.password }),
       );
-      if (result) navigate(location.state?.from ?? '/', { replace: true });
+      if (result) navigate(safeInternalPath(location.state?.from) ?? '/', { replace: true });
     } else if (mode === 'register') {
       const parsed = adminPasswordSchema.safeParse(values.password ?? '');
       if (!values.name?.trim() || !validateEmail(values.email ?? '') || !parsed.success)

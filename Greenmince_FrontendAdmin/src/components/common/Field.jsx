@@ -1,4 +1,4 @@
-export function Field({ label, id, error, ...props }) {
+export function Field({ label, id, error, helpText, ...props }) {
   return (
     <label className="field" htmlFor={id}>
       <span>{label}</span>
@@ -8,6 +8,7 @@ export function Field({ label, id, error, ...props }) {
         aria-describedby={error ? `${id}-error` : undefined}
         {...props}
       />
+      {helpText && <span className="field-help">{helpText}</span>}
       {error && (
         <small id={`${id}-error`} role="alert">
           {error}

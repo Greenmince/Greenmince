@@ -25,18 +25,26 @@ const rawQuery = fetchBaseQuery({
 
 const unwrap = (result) => {
   if (result.error) {
+    const body = result.error.data;
+    const backendError = body?.error;
     const retryAfter = result.meta?.response?.headers?.get('retry-after');
     return {
       error: {
         status: result.error.status,
-        code: result.error.data?.error?.code,
+        code: backendError?.code ?? body?.code,
         message:
-          result.error.data?.error?.message ??
+          backendError?.message ??
+          body?.message ??
           (typeof result.error.error === 'string' ? result.error.error : null) ??
           'The request could not be completed.',
+        requestId: backendError?.requestId ?? body?.requestId,
+        details: backendError?.details ?? body?.details,
         retryAfter,
       },
     };
+  }
+  if (result.data?.pagination) {
+    return { data: { items: result.data.data ?? [], pagination: result.data.pagination } };
   }
   return { data: result.data?.data ?? result.data };
 };
@@ -121,7 +129,7 @@ async function queryWithSession(args, api, extraOptions = {}) {
 export const baseApi = createApi({
   reducerPath: 'adminApi',
   baseQuery: queryWithSession,
-  tagTypes: ['Session', 'Profile'],
+  tagTypes: ['Session', 'Profile', 'Category', 'Ingredient', 'Product'],
   endpoints: (builder) => ({
     initializeSession: builder.query({
       async queryFn(_arg, api, extraOptions) {

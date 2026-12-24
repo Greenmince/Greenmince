@@ -34,7 +34,16 @@ describe('administrator responsive layout', () => {
       'sidebar-open',
     );
     expect(screen.getByRole('navigation', { name: 'Primary administrator' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Catalog/ })).toHaveAccessibleName(/Catalog/);
+    expect(screen.getByRole('link', { name: 'Categories' })).toHaveAccessibleName('Categories');
+    expect(screen.getByRole('link', { name: 'Products' })).toHaveAccessibleName('Products');
+    expect(screen.getByRole('link', { name: 'Ingredients & Composition' })).toHaveAccessibleName(
+      'Ingredients & Composition',
+    );
+    const navigation = screen.getByRole('navigation', { name: 'Primary administrator' });
+    const catalogLabels = [...navigation.querySelectorAll('a')]
+      .map((link) => link.textContent.trim())
+      .filter((label) => ['Ingredients & Composition', 'Categories', 'Products'].includes(label));
+    expect(catalogLabels).toEqual(['Ingredients & Composition', 'Categories', 'Products']);
     await user.keyboard('{Escape}');
     expect(openButton).toHaveAttribute('aria-expanded', 'false');
     expect(openButton).toHaveFocus();

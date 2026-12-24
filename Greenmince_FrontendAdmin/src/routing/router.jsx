@@ -6,10 +6,12 @@ import {
   LazyAdminLayout,
   LazyAuthForm,
   LazyDashboardPage,
+  LazyCatalogPage,
   LoadingWorkspace,
 } from '../layouts/LazyRouteComponents.jsx';
 import { NotFoundPage, RouteErrorPage } from '../pages/ErrorPages.jsx';
 import { ProtectedRoute } from './ProtectedRoute.jsx';
+import { GuestOnlyRoute } from './GuestOnlyRoute.jsx';
 
 const authRoute = (path, mode) => ({
   path,
@@ -20,7 +22,6 @@ const authRoute = (path, mode) => ({
   ),
 });
 const futureRoutes = [
-  'catalog',
   'scheduling',
   'weekly-packages',
   'special-days',
@@ -39,7 +40,10 @@ export const router = createBrowserRouter([
     element: <AuthLayout />,
     errorElement: <RouteErrorPage />,
     children: [
-      authRoute('/login', 'login'),
+      {
+        element: <GuestOnlyRoute />,
+        children: [authRoute('/login', 'login')],
+      },
       authRoute('/register', 'register'),
       authRoute('/verify-registration', 'verify-registration'),
       authRoute('/forgot-password', 'forgot'),
@@ -71,6 +75,46 @@ export const router = createBrowserRouter([
             element: (
               <Suspense fallback={<LoadingWorkspace />}>
                 <LazyAccountPage />
+              </Suspense>
+            ),
+          },
+          {
+            path: 'catalog/categories',
+            element: (
+              <Suspense fallback={<LoadingWorkspace />}>
+                <LazyCatalogPage kind="categories" />
+              </Suspense>
+            ),
+          },
+          {
+            path: 'catalog/ingredients',
+            element: (
+              <Suspense fallback={<LoadingWorkspace />}>
+                <LazyCatalogPage kind="ingredients" />
+              </Suspense>
+            ),
+          },
+          {
+            path: 'catalog/products',
+            element: (
+              <Suspense fallback={<LoadingWorkspace />}>
+                <LazyCatalogPage kind="products" />
+              </Suspense>
+            ),
+          },
+          {
+            path: 'catalog/products/new',
+            element: (
+              <Suspense fallback={<LoadingWorkspace />}>
+                <LazyCatalogPage kind="product-new" />
+              </Suspense>
+            ),
+          },
+          {
+            path: 'catalog/products/:id',
+            element: (
+              <Suspense fallback={<LoadingWorkspace />}>
+                <LazyCatalogPage kind="product-detail" />
               </Suspense>
             ),
           },

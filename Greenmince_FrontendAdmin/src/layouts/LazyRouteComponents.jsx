@@ -14,6 +14,11 @@ export const LazyAccountPage = lazy(() =>
 export const LazyDashboardPage = lazy(() =>
   import('../pages/DashboardPage.jsx').then((module) => ({ default: module.DashboardPage })),
 );
+export const LazyCatalogPage = lazy(() =>
+  import('../features/catalog/CatalogPages.jsx').then((module) => ({
+    default: module.CatalogPage,
+  })),
+);
 
 export function LoadingWorkspace() {
   return (
