@@ -146,7 +146,7 @@ export const baseQueryWithSession = async (args, api, extraOptions = {}) => {
 export const baseApi = createApi({
   reducerPath: 'api',
   baseQuery: baseQueryWithSession,
-  tagTypes: ['Session', 'CustomerCart'],
+  tagTypes: ['Session', 'CustomerCart', 'CustomerAddressBook'],
   endpoints: (builder) => ({
     initializeSession: builder.query({
       async queryFn(_arg, api, extraOptions) {

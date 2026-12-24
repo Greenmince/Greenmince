@@ -92,7 +92,18 @@ beforeEach(() => {
 describe('unified customer cart', () => {
   it('passively retrieves the authenticated cart without creating or mutating it', async () => {
     const fetchMock = vi.fn(async (request) => {
-      expect(new URL(request.url).pathname).toBe('/api/v1/users/me/cart');
+      const pathname = new URL(request.url).pathname;
+      if (pathname === '/api/v1/users/me/addresses')
+        return json(
+          envelope({
+            addresses: [],
+            addressCount: 0,
+            maximumAddresses: 5,
+            defaultAddressId: null,
+            version: 0,
+          }),
+        );
+      expect(pathname).toBe('/api/v1/users/me/cart');
       expect(request.headers.get('X-Cart-Activity')).toBe('passive');
       return json(
         envelope({
@@ -114,8 +125,10 @@ describe('unified customer cart', () => {
       </Provider>,
     );
     expect(await screen.findByText('Your cart is empty')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0].method).toBe('GET');
+    expect(
+      fetchMock.mock.calls.filter(([request]) => new URL(request.url).pathname.endsWith('/cart')),
+    ).toHaveLength(1);
+    expect(fetchMock.mock.calls.every(([request]) => request.method === 'GET')).toBe(true);
   });
 
   it('records explicit cart activity only after the customer requests it', async () => {

@@ -69,6 +69,18 @@ describe('application routes', () => {
     expect(screen.queryByRole('heading', { name: 'Shopping cart' })).not.toBeInTheDocument();
   });
 
+  it('protects saved-address navigation and makes no private address request as a guest', async () => {
+    renderAt('/account/addresses');
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome back' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(
+      vi
+        .mocked(globalThis.fetch)
+        .mock.calls.some(([request]) => request.url.endsWith('/users/me/addresses')),
+    ).toBe(false);
+  });
+
   it('sends guest header and mobile cart links directly to login with a safe cart return path', async () => {
     const user = userEvent.setup();
     renderAt('/');

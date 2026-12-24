@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { LogOut, ShieldCheck, UserRound } from 'lucide-react';
 import AuthLayout from '../../components/auth/AuthLayout.jsx';
 import GoogleSignInButton from '../../components/auth/GoogleSignInButton.jsx';
@@ -255,6 +256,18 @@ export default function CustomerAreaPage() {
               <p className="font-semibold text-ink">{profile.name}</p>
               <p className="break-all text-sm text-ink/65">{profile.email}</p>
             </div>
+          </section>
+          <section className="rounded-xl border border-line bg-surface p-4 sm:p-5">
+            <h2 className="font-display text-xl text-ink">Saved delivery addresses</h2>
+            <p className="mt-1 text-sm text-ink/65">
+              Manage up to five addresses and their default status.
+            </p>
+            <Link
+              to="/account/addresses"
+              className="mt-3 inline-flex min-h-11 items-center rounded-lg border border-forest px-4 font-semibold text-forest"
+            >
+              Manage addresses
+            </Link>
           </section>
           <form className="space-y-3" onSubmit={saveProfile}>
             <h2 className="font-display text-xl text-ink">Profile details</h2>

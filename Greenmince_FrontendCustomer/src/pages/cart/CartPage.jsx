@@ -25,6 +25,7 @@ import { useGetPublicComboAvailabilityQuery } from '../../redux/api/combosApi.js
 import { formatBusinessDate } from '../../utils/businessDate.js';
 import { formatPaiseAsInr } from '../../utils/currency.js';
 import { DELIVERY_SLOT_OPTIONS, formatDeliverySlot } from '../../utils/deliverySlots.js';
+import CartDeliverySection from '../../components/cart/CartDeliverySection.jsx';
 
 const issueMessages = {
   PRICE_CHANGED: 'The current server price differs from the previously acknowledged price.',
@@ -523,6 +524,9 @@ function AuthenticatedCartPage({ customerId }) {
           ) : null}
         </p>
       ) : null}
+      <div className="mb-6">
+        <CartDeliverySection customerId={customerId} cart={cart} />
+      </div>
       {!lines.length ? (
         <EmptyState title="Your cart is empty">
           Browse products and offerings, then confirm the selections you want to add.
@@ -663,13 +667,12 @@ function AuthenticatedCartPage({ customerId }) {
               </div>
             </dl>
             <p className="mt-4 text-xs leading-5 text-ink/60">
-              Delivery charges and any final payable amount are determined in later supported steps.
-              Unknown charges and taxes are not shown as zero.
+              Delivery charges above come from the backend and may be unknown until verified. Taxes
+              and checkout totals are outside this cart review.
             </p>
             <p className="mt-3 text-xs leading-5 text-ink/60">
               Cart checks are advisory. They do not reserve capacity, lock prices or submit an
-              order. Address selection and delivery verification belong to Step 33.8; checkout
-              belongs to Step 33.9.
+              order. Checkout belongs to Step 33.9.
             </p>
             {needsReview ? (
               <button
